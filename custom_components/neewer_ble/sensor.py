@@ -24,7 +24,6 @@ class DeviceInfoSensorDescription:
     """Description for a diagnostic device-info sensor."""
 
     key: str
-    name: str
     icon: str
     value_fn: Callable[[NeewerLightDevice], str]
 
@@ -47,31 +46,26 @@ def _cct_range_label(device: NeewerLightDevice) -> str:
 DEVICE_INFO_SENSORS = (
     DeviceInfoSensorDescription(
         key="bluetooth_address",
-        name="Bluetooth Address",
         icon="mdi:bluetooth",
         value_fn=lambda device: device.address,
     ),
     DeviceInfoSensorDescription(
         key="advertised_name",
-        name="Advertised Name",
         icon="mdi:tag-text",
         value_fn=lambda device: device.name,
     ),
     DeviceInfoSensorDescription(
         key="model",
-        name="Model",
         icon="mdi:lightbulb-group",
         value_fn=lambda device: device.model_name,
     ),
     DeviceInfoSensorDescription(
         key="protocol_type",
-        name="Protocol Type",
         icon="mdi:bluetooth-settings",
         value_fn=_protocol_label,
     ),
     DeviceInfoSensorDescription(
         key="cct_range",
-        name="Color Temperature Range",
         icon="mdi:thermometer",
         value_fn=_cct_range_label,
     ),
@@ -102,7 +96,6 @@ class NeewerConnectionStatusSensor(NeewerEntityMixin, SensorEntity):
     """Representation of the BLE connection status."""
 
     _attr_has_entity_name = True
-    _attr_name = "Connection Status"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_icon = "mdi:bluetooth"
     _attr_should_poll = False
@@ -145,7 +138,6 @@ class NeewerDeviceInfoSensor(NeewerEntityMixin, SensorEntity):
     ) -> None:
         """Initialize the diagnostic sensor."""
         self._description = description
-        self._attr_name = description.name
         self._attr_icon = description.icon
         self._setup_neewer_entity(device, entry, description.key)
 
@@ -159,7 +151,6 @@ class NeewerSignalStrengthSensor(NeewerEntityMixin, SensorEntity):
     """Representation of the latest known BLE signal strength."""
 
     _attr_has_entity_name = True
-    _attr_name = "Signal Strength"
     _attr_should_poll = False
     _attr_device_class = SensorDeviceClass.SIGNAL_STRENGTH
     _attr_entity_category = EntityCategory.DIAGNOSTIC

@@ -43,10 +43,10 @@ async def async_setup_entry(
 
 
 CONTROLS = {
-    "refresh_state": ("Refresh state", "mdi:refresh"),
-    "identify": ("Identify", "mdi:lightbulb-alert"),
-    "save_preset": ("Save preset", "mdi:content-save"),
-    "apply_preset": ("Apply preset", "mdi:bookmark-check"),
+    "refresh_state": "mdi:refresh",
+    "identify": "mdi:lightbulb-alert",
+    "save_preset": "mdi:content-save",
+    "apply_preset": "mdi:bookmark-check",
 }
 
 
@@ -58,7 +58,7 @@ class NeewerControlButton(NeewerEntityMixin, ButtonEntity):
     def __init__(self, device, entry, key: str) -> None:
         self._entry = entry
         self._key = key
-        self._attr_name, self._attr_icon = CONTROLS[key]
+        self._attr_icon = CONTROLS[key]
         self._setup_neewer_entity(device, entry, key)
 
     async def async_press(self) -> None:
@@ -89,17 +89,13 @@ class NeewerControlButton(NeewerEntityMixin, ButtonEntity):
             success = await device.identify()
         else:
             success = await device.refresh_state()
-        if not success:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="action_failed"
-            )
+        self._check_result(success)
 
 
 class NeewerReconnectButton(NeewerEntityMixin, ButtonEntity):
     """Button that refreshes the active BLE connection."""
 
     _attr_has_entity_name = True
-    _attr_name = "Reconnect"
     _attr_icon = "mdi:bluetooth-transfer"
 
     def __init__(self, device: NeewerLightDevice, entry: ConfigEntry) -> None:
@@ -112,22 +108,19 @@ class NeewerReconnectButton(NeewerEntityMixin, ButtonEntity):
 
         if self._device.is_connected:
             success = await self._device.reconnect()
-            action = "Reconnect"
         else:
             success = await self._device.connect()
-            action = "Connect"
 
         if success:
             clear_connection_notification(self.hass, self._device)
         else:
-            create_connection_failure_notification(self.hass, self._device, action)
+            await create_connection_failure_notification(self.hass, self._device)
 
 
 class NeewerDiagnosticDumpButton(NeewerEntityMixin, ButtonEntity):
     """Button that creates a diagnostic dump for troubleshooting."""
 
     _attr_has_entity_name = True
-    _attr_name = "Diagnostic Dump"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_icon = "mdi:clipboard-text-search"
 
@@ -143,7 +136,7 @@ class NeewerDiagnosticDumpButton(NeewerEntityMixin, ButtonEntity):
         persistent_notification.async_create(
             self.hass,
             f"```json\n{dump_text}\n```",
-            title=f"Neewer BLE diagnostics · {self._device.model_name}",
+            title=f"{self.name} · {self._device.model_name}",
             notification_id=(
                 "neewer_ble_diagnostics_"
                 f"{self._device.address.replace(':', '_').lower()}"
@@ -155,7 +148,6 @@ class NeewerBenchmarkButton(NeewerEntityMixin, ButtonEntity):
     """Button that runs a lightweight BLE benchmark."""
 
     _attr_has_entity_name = True
-    _attr_name = "BLE Benchmark"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_icon = "mdi:speedometer"
 
@@ -171,7 +163,7 @@ class NeewerBenchmarkButton(NeewerEntityMixin, ButtonEntity):
         persistent_notification.async_create(
             self.hass,
             f"```json\n{benchmark_text}\n```",
-            title=f"Neewer BLE benchmark · {self._device.model_name}",
+            title=f"{self.name} · {self._device.model_name}",
             notification_id=(
                 f"neewer_ble_benchmark_{self._device.address.replace(':', '_').lower()}"
             ),

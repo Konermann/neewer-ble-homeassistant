@@ -5,6 +5,7 @@ from __future__ import annotations
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_NAME
 from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceInfo
 
 from .const import DOMAIN
@@ -25,6 +26,8 @@ class NeewerEntityMixin:
     ) -> None:
         """Set common unique id and device info attributes."""
         self._device = device
+        if unique_suffix is not None:
+            self._attr_translation_key = unique_suffix
         base_unique_id = device.address.replace(":", "_").lower()
         self._attr_unique_id = (
             f"{base_unique_id}_{unique_suffix}" if unique_suffix else base_unique_id
@@ -35,6 +38,17 @@ class NeewerEntityMixin:
             name=entry.data.get(CONF_NAME, device.name),
             manufacturer="Neewer",
             model=device.model_name,
+        )
+
+    def _check_result(self, success: bool) -> None:
+        """Keep the original reason in logs and offer a localized action in HA."""
+        if success:
+            return
+        reason = self._device.last_connection_error or "Command could not be sent"
+        raise HomeAssistantError(
+            f"{self._device.model_name}: {reason}",
+            translation_domain=DOMAIN,
+            translation_key="paused" if self._device.paused else "action_failed",
         )
 
     async def async_added_to_hass(self) -> None:

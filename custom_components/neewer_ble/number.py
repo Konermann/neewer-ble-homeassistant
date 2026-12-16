@@ -8,7 +8,6 @@ from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_NAME, PERCENTAGE
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -31,7 +30,6 @@ class NumberDescription:
     """Description for a configurable numeric option."""
 
     key: str
-    name: str
     unique_suffix: str
     icon: str
     native_min_value: int
@@ -46,7 +44,6 @@ class RuntimeNumberDescription:
     """Description for a live device numeric control."""
 
     key: str
-    name: str
     unique_suffix: str
     icon: str
     native_min_value: int
@@ -64,7 +61,6 @@ FX_STRENGTH = "fx_strength"
 CCT_NUMBER_DESCRIPTIONS = (
     RuntimeNumberDescription(
         key=CCT_COLOR_TEMP,
-        name="CCT Color Temperature",
         unique_suffix="cct_color_temperature",
         icon="mdi:thermometer",
         native_min_value=1000,
@@ -74,7 +70,6 @@ CCT_NUMBER_DESCRIPTIONS = (
     ),
     RuntimeNumberDescription(
         key=CCT_GREEN_MAGENTA,
-        name="CCT Green/Magenta",
         unique_suffix="cct_green_magenta",
         icon="mdi:tune-variant",
         native_min_value=-50,
@@ -87,7 +82,6 @@ CCT_NUMBER_DESCRIPTIONS = (
 FX_NUMBER_DESCRIPTIONS = (
     RuntimeNumberDescription(
         key=FX_SPEED,
-        name="FX Speed",
         unique_suffix="fx_speed",
         icon="mdi:speedometer",
         native_min_value=1,
@@ -97,7 +91,6 @@ FX_NUMBER_DESCRIPTIONS = (
     ),
     RuntimeNumberDescription(
         key=FX_STRENGTH,
-        name="FX Strength",
         unique_suffix="fx_strength",
         icon="mdi:waveform",
         native_min_value=0,
@@ -111,7 +104,6 @@ FX_NUMBER_DESCRIPTIONS = (
 NUMBER_DESCRIPTIONS = (
     NumberDescription(
         key=CONF_DEFAULT_BRIGHTNESS,
-        name="Default Brightness",
         unique_suffix="default_brightness",
         icon="mdi:brightness-percent",
         native_min_value=1,
@@ -122,7 +114,6 @@ NUMBER_DESCRIPTIONS = (
     ),
     NumberDescription(
         key=CONF_DEFAULT_COLOR_TEMP,
-        name="Default Color Temperature",
         unique_suffix="default_color_temp",
         icon="mdi:thermometer",
         native_min_value=1000,
@@ -133,7 +124,6 @@ NUMBER_DESCRIPTIONS = (
     ),
     NumberDescription(
         key=CONF_CCT_MIN_KELVIN,
-        name="Lowest Color Temperature",
         unique_suffix="cct_min_kelvin",
         icon="mdi:thermometer-low",
         native_min_value=1000,
@@ -144,7 +134,6 @@ NUMBER_DESCRIPTIONS = (
     ),
     NumberDescription(
         key=CONF_CCT_MAX_KELVIN,
-        name="Highest Color Temperature",
         unique_suffix="cct_max_kelvin",
         icon="mdi:thermometer-high",
         native_min_value=1000,
@@ -194,7 +183,6 @@ class NeewerRuntimeNumber(NeewerEntityMixin, NumberEntity):
     ) -> None:
         """Initialize the number entity."""
         self._description = description
-        self._attr_name = description.name
         self._attr_icon = description.icon
         self._attr_mode = description.mode
         self._attr_native_step = description.native_step
@@ -246,11 +234,7 @@ class NeewerRuntimeNumber(NeewerEntityMixin, NumberEntity):
         else:
             return
 
-        if not success:
-            raise HomeAssistantError(
-                self._device.last_connection_error
-                or f"Failed to update {self._attr_name}"
-            )
+        self._check_result(success)
 
 
 class NeewerOptionNumber(NeewerEntityMixin, NumberEntity):
@@ -271,7 +255,6 @@ class NeewerOptionNumber(NeewerEntityMixin, NumberEntity):
         """Initialize the number entity."""
         self._entry = entry
         self._description = description
-        self._attr_name = description.name
         self._attr_icon = description.icon
         self._attr_native_step = description.native_step
         self._attr_native_unit_of_measurement = description.native_unit_of_measurement

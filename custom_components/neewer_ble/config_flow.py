@@ -19,6 +19,7 @@ from homeassistant.components.bluetooth import (
 )
 from homeassistant.const import CONF_ADDRESS, CONF_NAME
 from homeassistant.data_entry_flow import FlowResult
+from homeassistant.helpers.translation import async_get_translations
 
 from .const import (
     CONF_ADVERTISED_NAME,
@@ -160,8 +161,16 @@ class NeewerBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             address: f"{friendly_name(advertisement)} ({address})"
             for address, advertisement in self._discovered_devices.items()
         }
-        device_options["refresh"] = "Refresh discovered lights"
-        device_options["manual"] = "Enter address manually..."
+        labels = await async_get_translations(
+            self.hass, self.hass.config.language, "selector", [DOMAIN]
+        )
+        for key, fallback in (
+            ("refresh", "Refresh discovered lights"),
+            ("manual", "Enter address manually…"),
+        ):
+            device_options[key] = labels.get(
+                f"component.{DOMAIN}.selector.discovery.options.{key}", fallback
+            )
 
         return self.async_show_form(
             step_id="user",

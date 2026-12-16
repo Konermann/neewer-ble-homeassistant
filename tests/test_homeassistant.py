@@ -127,6 +127,31 @@ class HomeAssistantTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(lamp.is_on)
         await hass.config_entries.async_unload(self.entry.entry_id)
 
+    async def test_german_names_and_discovery(self):
+        hass = self.hass
+        hass.config.language = "de"
+        await hass.config_entries.async_add(self.entry)
+        names = {state.name for state in hass.states.async_all()}
+        for name in (
+            "Status aktualisieren",
+            "Identifizieren",
+            "Bluetooth-Steuerung pausieren",
+            "Speicherplatz",
+        ):
+            self.assertTrue(any(label.endswith(name) for label in names), names)
+        flow = config_flow.NeewerBLEConfigFlow()
+        flow.hass = hass
+        with patch.object(
+            config_flow, "async_discovered_service_info", return_value=[]
+        ):
+            result = await flow.async_step_user()
+            schema = result["data_schema"]
+            self.assertIn(
+                "Gefundene Leuchten aktualisieren",
+                next(iter(schema.schema.values())).container.values(),
+            )
+        await hass.config_entries.async_unload(self.entry.entry_id)
+
     async def test_unavailable_setup(self):
         self.resolve.return_value = None
         with self.assertRaises(ConfigEntryNotReady):

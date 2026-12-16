@@ -95,6 +95,9 @@ Home Assistant retries setup until a connectable adapter sees it.
 
 ## Usage
 
+Setup, entity names, options and action errors are available in English and German.
+Effect names and diagnostic keys stay the same across languages for automations.
+
 After setup, the light appears as a normal Home Assistant light entity.
 
 - Turn the light on and off.
@@ -265,7 +268,7 @@ python3.14 -m venv .venv
 .venv/bin/python -m unittest discover -s tests
 ```
 
-These tests use Home Assistant Core 2026.12.0 and a simulated Bluetooth client.
+These tests use Home Assistant Core 2026.12.2 and a simulated Bluetooth client.
 The client tests and Core tests are skipped when Home Assistant is absent.
 
 ## Credits

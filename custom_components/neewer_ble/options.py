@@ -9,7 +9,7 @@ from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
-from .const import CONF_ADVERTISED_NAME
+from .const import CONF_ADVERTISED_NAME, DOMAIN
 from .models import default_color_temp_for_options, model_from_options
 
 
@@ -38,6 +38,6 @@ def update_entry_option(
     name = entry.data.get(CONF_ADVERTISED_NAME, entry.data.get(CONF_NAME, ""))
     if validation_error(name, options):
         raise HomeAssistantError(
-            "Check the temperature range and default under Configure"
+            translation_domain=DOMAIN, translation_key="invalid_settings"
         )
     hass.config_entries.async_update_entry(entry, options=options)

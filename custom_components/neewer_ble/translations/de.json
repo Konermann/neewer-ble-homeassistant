@@ -1,0 +1,209 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Neewer-Leuchte auswählen",
+        "description": "Wähle eine gefundene Bluetooth-Leuchte aus.",
+        "data": {
+          "address": "Gerät"
+        }
+      },
+      "bluetooth_confirm": {
+        "title": "Neewer-Leuchte bestätigen",
+        "description": "Möchtest du die Leuchte **{name}** ({address}) hinzufügen?"
+      },
+      "manual": {
+        "title": "Manuelle Einrichtung",
+        "description": "Gib die Bluetooth-Adresse deiner Neewer-Leuchte ein.",
+        "data": {
+          "address": "Bluetooth-Adresse (z. B. AA:BB:CC:DD:EE:FF)",
+          "name": "Gerätename"
+        }
+      }
+    },
+    "error": {
+      "device_not_found": "Gerät nicht gefunden. Prüfe, ob die Leuchte eingeschaltet und in Reichweite ist.",
+      "invalid_address": "Ungültige Bluetooth-Adresse. Verwende das Format AA:BB:CC:DD:EE:FF.",
+      "cannot_connect": "Verbindung zum Gerät fehlgeschlagen.",
+      "unknown": "Ein unbekannter Fehler ist aufgetreten."
+    },
+    "abort": {
+      "already_configured": "Dieses Gerät ist bereits eingerichtet.",
+      "no_devices_found": "Keine Neewer-Leuchten gefunden. Schalte die Leuchten und Bluetooth ein.",
+      "not_neewer_device": "Dieses Gerät scheint keine Neewer-Leuchte zu sein."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Neewer-Leuchte konfigurieren",
+        "description": "Die Standardwerte gelten bis zur ersten Rückmeldung der Leuchte. Beim Ausschalten bleibt die letzte Helligkeit gespeichert.",
+        "data": {
+          "default_brightness": "Standardhelligkeit (1–100 %)",
+          "default_color_temp": "Standardfarbtemperatur (Kelvin)",
+          "power_off_with_brightness_zero": "Zum Ausschalten die Helligkeit auf 0 setzen",
+          "restore_settings": "Letzte Einstellungen wiederherstellen, wenn die Leuchte beim Neuladen keine Werte meldet",
+          "pause_bluetooth": "Bluetooth-Steuerung für andere Apps pausieren",
+          "idle_disconnect_seconds": "Verbindung nach Inaktivität trennen (0 für dauerhaft, sonst 1–3600 Sekunden)",
+          "advanced": "Modell und Protokoll bearbeiten"
+        }
+      },
+      "advanced": {
+        "title": "Modell und Protokoll",
+        "description": "Wähle das Modell nur aus, wenn die automatische Erkennung fehlschlägt. Änderungen am Funktionsumfang laden das Gerät neu.",
+        "data": {
+          "model_override": "Modell manuell festlegen",
+          "cct_min_kelvin": "Niedrigste Farbtemperatur (Kelvin)",
+          "cct_max_kelvin": "Höchste Farbtemperatur (Kelvin)",
+          "supports_rgb": "RGB- und HS-Farben unterstützen",
+          "cct_only": "Helligkeit und Farbtemperatur getrennt senden",
+          "light_type": "Protokoll",
+          "reset_overrides": "Protokoll, Funktionen, Temperaturbereich und Standardfarbtemperatur auf Modellwerte zurücksetzen",
+          "restart_effect_on_adjustment": "Infinity-Effekte bei jeder Anpassung neu starten (Kompatibilitätsmodus)"
+        }
+      }
+    },
+    "error": {
+      "invalid_cct_range": "Wähle einen Bereich mit mindestens zwei 100-Kelvin-Stufen.",
+      "default_color_temp_out_of_range": "Die Standardfarbtemperatur muss im eingestellten Bereich liegen."
+    }
+  },
+  "exceptions": {
+    "empty_preset": {
+      "message": "Dieser Speicherplatz ist leer. Speichere zuerst eine Voreinstellung."
+    },
+    "identify_state": {
+      "message": "Stelle vor dem Identifizieren eine konstante Lichtfarbe ein oder schalte die Leuchte aus."
+    },
+    "action_failed": {
+      "message": "Prüfe die Bluetooth-Reichweite, den Pausenstatus und das gewählte Leuchtenmodell."
+    },
+    "paused": {
+      "message": "Die Bluetooth-Steuerung ist pausiert. Aktiviere sie auf der Geräteseite."
+    },
+    "invalid_settings": {
+      "message": "Prüfe den Farbtemperaturbereich und den Standardwert in der Konfiguration."
+    },
+    "connection_failed": {
+      "message": "Prüfe Stromversorgung und Bluetooth-Reichweite von {name}. Trenne andere Apps, die auf die Leuchte zugreifen. Signalstärke {rssi}."
+    },
+    "not_ready": {
+      "message": "Kein Bluetooth-Adapter kann eine Verbindung mit {name} herstellen."
+    }
+  },
+  "selector": {
+    "discovery": {
+      "options": {
+        "refresh": "Gefundene Leuchten aktualisieren",
+        "manual": "Adresse manuell eingeben…"
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "identify": {
+        "name": "Identifizieren"
+      },
+      "save_preset": {
+        "name": "Voreinstellung speichern"
+      },
+      "apply_preset": {
+        "name": "Voreinstellung anwenden"
+      },
+      "refresh_state": {
+        "name": "Status aktualisieren"
+      },
+      "reconnect": {
+        "name": "Neu verbinden"
+      },
+      "diagnostic_dump": {
+        "name": "Diagnosebericht"
+      },
+      "ble_benchmark": {
+        "name": "Bluetooth-Leistungstest"
+      }
+    },
+    "select": {
+      "preset_slot": {
+        "name": "Speicherplatz"
+      },
+      "model_override": {
+        "name": "Modell manuell festlegen"
+      },
+      "light_type": {
+        "name": "Protokoll"
+      }
+    },
+    "switch": {
+      "connection": {
+        "name": "Verbindung"
+      },
+      "pause_bluetooth": {
+        "name": "Bluetooth-Steuerung pausieren"
+      },
+      "power_off_with_brightness_zero": {
+        "name": "Mit Helligkeit 0 ausschalten"
+      },
+      "supports_rgb": {
+        "name": "RGB- und HS-Farben"
+      },
+      "cct_only": {
+        "name": "Getrennte Farbtemperaturbefehle"
+      }
+    },
+    "sensor": {
+      "connection_status": {
+        "name": "Verbindungsstatus"
+      },
+      "bluetooth_address": {
+        "name": "Bluetooth-Adresse"
+      },
+      "advertised_name": {
+        "name": "Bluetooth-Gerätename"
+      },
+      "model": {
+        "name": "Modell"
+      },
+      "protocol_type": {
+        "name": "Protokoll"
+      },
+      "cct_range": {
+        "name": "Farbtemperaturbereich"
+      },
+      "rssi": {
+        "name": "Signalstärke"
+      }
+    },
+    "binary_sensor": {
+      "connected": {
+        "name": "Verbunden"
+      }
+    },
+    "number": {
+      "cct_color_temperature": {
+        "name": "Farbtemperatur"
+      },
+      "cct_green_magenta": {
+        "name": "Grün-Magenta-Ausgleich"
+      },
+      "fx_speed": {
+        "name": "Effektgeschwindigkeit"
+      },
+      "fx_strength": {
+        "name": "Effektstärke"
+      },
+      "default_brightness": {
+        "name": "Standardhelligkeit"
+      },
+      "default_color_temp": {
+        "name": "Standardfarbtemperatur"
+      },
+      "cct_min_kelvin": {
+        "name": "Niedrigste Farbtemperatur"
+      },
+      "cct_max_kelvin": {
+        "name": "Höchste Farbtemperatur"
+      }
+    }
+  }
+}

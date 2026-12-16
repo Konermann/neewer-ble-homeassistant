@@ -36,7 +36,6 @@ class SwitchDescription:
     """Description for a configurable switch option."""
 
     key: str
-    name: str
     unique_suffix: str
     icon: str
     default_value: bool
@@ -45,28 +44,24 @@ class SwitchDescription:
 OPTION_SWITCH_DESCRIPTIONS = (
     SwitchDescription(
         key=CONF_PAUSED,
-        name="Pause Bluetooth control",
         unique_suffix="pause_bluetooth",
         icon="mdi:bluetooth-off",
         default_value=False,
     ),
     SwitchDescription(
         key=CONF_POWER_OFF_WITH_BRIGHTNESS_ZERO,
-        name="Use Brightness 0 Off",
         unique_suffix="power_off_with_brightness_zero",
         icon="mdi:brightness-5",
         default_value=False,
     ),
     SwitchDescription(
         key=CONF_SUPPORTS_RGB,
-        name="Supports RGB / HS Color",
         unique_suffix="supports_rgb",
         icon="mdi:palette",
         default_value=False,
     ),
     SwitchDescription(
         key=CONF_CCT_ONLY,
-        name="Separate CCT Commands",
         unique_suffix="cct_only",
         icon="mdi:tune-variant",
         default_value=False,
@@ -95,7 +90,6 @@ class NeewerConnectionSwitch(NeewerEntityMixin, SwitchEntity):
     """Switch that connects or disconnects the BLE client."""
 
     _attr_has_entity_name = True
-    _attr_name = "Connection"
 
     def __init__(self, device: NeewerLightDevice, entry: ConfigEntry) -> None:
         """Initialize the switch."""
@@ -123,7 +117,7 @@ class NeewerConnectionSwitch(NeewerEntityMixin, SwitchEntity):
         if await self._device.connect():
             clear_connection_notification(self.hass, self._device)
         else:
-            create_connection_failure_notification(self.hass, self._device, "Connect")
+            await create_connection_failure_notification(self.hass, self._device)
 
     async def async_turn_off(self, **kwargs) -> None:
         """Disconnect from the light."""
@@ -151,7 +145,6 @@ class NeewerOptionSwitch(NeewerEntityMixin, SwitchEntity):
         if description.key == CONF_PAUSED:
             self._attr_entity_registry_enabled_default = True
             self._attr_entity_registry_visible_default = True
-        self._attr_name = description.name
         self._attr_icon = description.icon
         self._setup_neewer_entity(device, entry, description.unique_suffix)
 

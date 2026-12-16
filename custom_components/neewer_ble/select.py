@@ -31,7 +31,6 @@ class SelectDescription:
     """Description for a configurable select option."""
 
     key: str
-    name: str
     unique_suffix: str
     icon: str
 
@@ -39,13 +38,11 @@ class SelectDescription:
 SELECT_DESCRIPTIONS = (
     SelectDescription(
         key=CONF_MODEL_OVERRIDE,
-        name="Model Override",
         unique_suffix="model_override",
         icon="mdi:lightbulb-question",
     ),
     SelectDescription(
         key=CONF_LIGHT_TYPE,
-        name="Protocol Type",
         unique_suffix="light_type",
         icon="mdi:bluetooth-settings",
     ),
@@ -74,7 +71,6 @@ class NeewerPresetSlot(NeewerEntityMixin, SelectEntity):
 
     _attr_has_entity_name = True
     _attr_icon = "mdi:bookmark-multiple"
-    _attr_name = "Preset slot"
 
     def __init__(self, device, entry) -> None:
         self._attr_options = list(PRESET_SLOTS)
@@ -107,7 +103,6 @@ class NeewerOptionSelect(NeewerEntityMixin, SelectEntity):
         """Initialize the select entity."""
         self._entry = entry
         self._description = description
-        self._attr_name = description.name
         self._attr_icon = description.icon
         self._setup_neewer_entity(device, entry, description.unique_suffix)
 

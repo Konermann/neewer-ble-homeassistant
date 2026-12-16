@@ -77,6 +77,133 @@
     },
     "action_failed": {
       "message": "Check Bluetooth range, pause status and the selected light profile."
+    },
+    "paused": {
+      "message": "Bluetooth control is paused. Resume it on the device page."
+    },
+    "invalid_settings": {
+      "message": "Check the color temperature range and default under Configure."
+    },
+    "connection_failed": {
+      "message": "Check power, Bluetooth range and whether another app is connected to {name}. Signal strength is {rssi}."
+    },
+    "not_ready": {
+      "message": "No connectable Bluetooth adapter can see {name}."
+    }
+  },
+  "selector": {
+    "discovery": {
+      "options": {
+        "refresh": "Refresh discovered lights",
+        "manual": "Enter address manually…"
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "identify": {
+        "name": "Identify"
+      },
+      "save_preset": {
+        "name": "Save preset"
+      },
+      "apply_preset": {
+        "name": "Apply preset"
+      },
+      "refresh_state": {
+        "name": "Refresh state"
+      },
+      "reconnect": {
+        "name": "Reconnect"
+      },
+      "diagnostic_dump": {
+        "name": "Diagnostic Dump"
+      },
+      "ble_benchmark": {
+        "name": "BLE Benchmark"
+      }
+    },
+    "select": {
+      "preset_slot": {
+        "name": "Preset slot"
+      },
+      "model_override": {
+        "name": "Model Override"
+      },
+      "light_type": {
+        "name": "Protocol Type"
+      }
+    },
+    "switch": {
+      "connection": {
+        "name": "Connection"
+      },
+      "pause_bluetooth": {
+        "name": "Pause Bluetooth control"
+      },
+      "power_off_with_brightness_zero": {
+        "name": "Use Brightness 0 Off"
+      },
+      "supports_rgb": {
+        "name": "Supports RGB / HS Color"
+      },
+      "cct_only": {
+        "name": "Separate CCT Commands"
+      }
+    },
+    "sensor": {
+      "connection_status": {
+        "name": "Connection Status"
+      },
+      "bluetooth_address": {
+        "name": "Bluetooth Address"
+      },
+      "advertised_name": {
+        "name": "Advertised Name"
+      },
+      "model": {
+        "name": "Model"
+      },
+      "protocol_type": {
+        "name": "Protocol Type"
+      },
+      "cct_range": {
+        "name": "Color Temperature Range"
+      },
+      "rssi": {
+        "name": "Signal Strength"
+      }
+    },
+    "binary_sensor": {
+      "connected": {
+        "name": "Connected"
+      }
+    },
+    "number": {
+      "cct_color_temperature": {
+        "name": "CCT Color Temperature"
+      },
+      "cct_green_magenta": {
+        "name": "CCT Green/Magenta"
+      },
+      "fx_speed": {
+        "name": "FX Speed"
+      },
+      "fx_strength": {
+        "name": "FX Strength"
+      },
+      "default_brightness": {
+        "name": "Default Brightness"
+      },
+      "default_color_temp": {
+        "name": "Default Color Temperature"
+      },
+      "cct_min_kelvin": {
+        "name": "Lowest Color Temperature"
+      },
+      "cct_max_kelvin": {
+        "name": "Highest Color Temperature"
+      }
     }
   }
 }

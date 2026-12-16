@@ -25,6 +25,7 @@ from .const import (
     CONF_POWER_OFF_WITH_BRIGHTNESS_ZERO,
     CONF_RESTART_FX,
     DEFAULT_BRIGHTNESS,
+    DOMAIN,
 )
 from .device import NeewerLightDevice
 from .models import (
@@ -76,7 +77,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     ble_device = resolve()
     if ble_device is None:
         raise ConfigEntryNotReady(
-            f"No connectable Bluetooth adapter can see {entry.title}"
+            translation_domain=DOMAIN,
+            translation_key="not_ready",
+            translation_placeholders={"name": entry.title},
         )
 
     info = async_last_service_info(hass, address, connectable=True)

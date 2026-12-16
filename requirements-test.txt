@@ -1,5 +1,5 @@
 # Home Assistant Core and its dynamically loaded Bluetooth/USB dependencies.
-homeassistant==2026.12.0
+homeassistant==2026.12.2
 aiousbwatcher==1.1.2
 serialx==1.15.1
 aiohasupervisor==0.11.0

@@ -17,7 +17,6 @@ from homeassistant.components.light import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
 
@@ -171,11 +170,6 @@ class NeewerBLELight(NeewerEntityMixin, LightEntity, RestoreEntity):
                 percent, kwargs.get(ATTR_COLOR_TEMP_KELVIN)
             )
         self._check_result(success)
-
-    def _check_result(self, success: bool) -> None:
-        if not success:
-            reason = self._device.last_connection_error or "Command could not be sent"
-            raise HomeAssistantError(f"{self._device.model_name}: {reason}")
 
     @property
     def effect(self) -> str | None:
