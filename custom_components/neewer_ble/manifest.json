@@ -23,5 +23,5 @@
   "integration_type": "device",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/Konermann/neewer-ble-homeassistant/issues",
-  "version": "0.4.0b2"
+  "version": "0.4.0b3"
 }

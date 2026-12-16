@@ -38,5 +38,9 @@ CONF_IDLE_SECONDS = "idle_disconnect_seconds"
 CONF_RESTART_FX = "restart_effect_on_adjustment"
 CONF_RESTORE = "restore_settings"
 
+CONF_PRESETS = "presets"
+CONF_PRESET_SLOT = "preset_slot"
+PRESET_SLOTS = ("1", "2", "3")
+
 # Connection retry settings
 MAX_CONNECTION_RETRIES = 3

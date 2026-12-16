@@ -15,8 +15,10 @@ from .const import (
     CONF_ADVERTISED_NAME,
     CONF_LIGHT_TYPE,
     CONF_MODEL_OVERRIDE,
+    CONF_PRESET_SLOT,
     LIGHT_TYPE_OPTIONS,
     MODEL_AUTO,
+    PRESET_SLOTS,
 )
 from .device import NeewerLightDevice
 from .entity import NeewerEntityMixin
@@ -59,11 +61,33 @@ async def async_setup_entry(
     device: NeewerLightDevice = entry.runtime_data
 
     async_add_entities(
-        [
+        [NeewerPresetSlot(device, entry)]
+        + [
             NeewerOptionSelect(device, entry, description)
             for description in SELECT_DESCRIPTIONS
         ]
     )
+
+
+class NeewerPresetSlot(NeewerEntityMixin, SelectEntity):
+    """Choose a slot without changing the light."""
+
+    _attr_has_entity_name = True
+    _attr_icon = "mdi:bookmark-multiple"
+    _attr_name = "Preset slot"
+
+    def __init__(self, device, entry) -> None:
+        self._attr_options = list(PRESET_SLOTS)
+        self._entry = entry
+        self._setup_neewer_entity(device, entry, CONF_PRESET_SLOT)
+
+    @property
+    def current_option(self) -> str:
+        return self._entry.options.get(CONF_PRESET_SLOT, PRESET_SLOTS[0])
+
+    async def async_select_option(self, option: str) -> None:
+        if option in PRESET_SLOTS:
+            update_entry_option(self.hass, self._entry, CONF_PRESET_SLOT, option)
 
 
 class NeewerOptionSelect(NeewerEntityMixin, SelectEntity):

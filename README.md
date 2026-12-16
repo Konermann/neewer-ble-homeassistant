@@ -129,6 +129,22 @@ partly succeeds, power may show as unknown. Use **Reconnect** to read it again.
 Writes use BLE without a response, so a successful submission cannot confirm
 that the lamp physically changed.
 
+### Studio controls
+
+- **Preset slot** selects one of three slots for this light. **Save preset**
+  overwrites that slot with the current brightness, color, tint and FX settings.
+  **Apply preset** turns the light on with the saved settings. Slots survive
+  restarts independently of the restore option.
+- **Refresh state** reads power and available settings without dropping a live
+  connection. Some models report power only.
+- **Identify** briefly changes brightness and restores the previous output.
+  Set a known power state first and stop any running effect. An off lamp will
+  briefly light up at 15%.
+- Add `transition: 2` to a Home Assistant `light.turn_on` or `light.turn_off`
+  action for a two-second software fade. Brightness, Kelvin and hue/saturation
+  within the same mode can fade. Mode and effect changes take effect directly.
+  A new command interrupts the fade. A fade-out remembers the previous level.
+
 ## Options
 
 Options are available in two places:

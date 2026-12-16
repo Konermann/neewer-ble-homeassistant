@@ -10,6 +10,7 @@ from homeassistant.components.light import (
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_EFFECT,
     ATTR_HS_COLOR,
+    ATTR_TRANSITION,
     ColorMode,
     LightEntity,
     LightEntityFeature,
@@ -69,8 +70,9 @@ class NeewerBLELight(NeewerEntityMixin, LightEntity, RestoreEntity):
         self._attr_min_color_temp_kelvin = min_kelvin
         self._attr_max_color_temp_kelvin = max_kelvin
 
+        self._attr_supported_features = LightEntityFeature.TRANSITION
         if device.effect_list:
-            self._attr_supported_features = LightEntityFeature.EFFECT
+            self._attr_supported_features |= LightEntityFeature.EFFECT
             self._attr_effect_list = device.effect_list
 
     async def async_added_to_hass(self) -> None:
@@ -150,7 +152,15 @@ class NeewerBLELight(NeewerEntityMixin, LightEntity, RestoreEntity):
         """Turn on the light."""
         brightness = kwargs.get(ATTR_BRIGHTNESS)
         percent = None if brightness is None else max(1, round(brightness * 100 / 255))
-        if brightness == 0:
+        duration = kwargs.get(ATTR_TRANSITION, 0)
+        if duration and ATTR_EFFECT not in kwargs:
+            success = await self._device.transition(
+                duration,
+                0 if brightness == 0 else percent,
+                kwargs.get(ATTR_COLOR_TEMP_KELVIN),
+                kwargs.get(ATTR_HS_COLOR),
+            )
+        elif brightness == 0:
             success = await self._device.turn_off()
         elif (effect := kwargs.get(ATTR_EFFECT)) is not None:
             success = await self._device.set_effect(effect, percent)
@@ -179,7 +189,10 @@ class NeewerBLELight(NeewerEntityMixin, LightEntity, RestoreEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the light."""
-        self._check_result(await self._device.turn_off())
+        if duration := kwargs.get(ATTR_TRANSITION):
+            self._check_result(await self._device.transition(duration, 0))
+        else:
+            self._check_result(await self._device.turn_off())
 
     async def async_update(self) -> None:
         """Manually fetch current power state from the light."""

@@ -9,9 +9,11 @@ from homeassistant.components import persistent_notification
 from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .const import CONF_PRESET_SLOT, CONF_PRESETS, DOMAIN, PRESET_SLOTS
 from .device import NeewerLightDevice
 from .entity import NeewerEntityMixin
 from .notifications import (
@@ -33,10 +35,64 @@ async def async_setup_entry(
     async_add_entities(
         [
             NeewerReconnectButton(device, entry),
+            *(NeewerControlButton(device, entry, key) for key in CONTROLS),
             NeewerDiagnosticDumpButton(device, entry),
             NeewerBenchmarkButton(device, entry),
         ]
     )
+
+
+CONTROLS = {
+    "refresh_state": ("Refresh state", "mdi:refresh"),
+    "identify": ("Identify", "mdi:lightbulb-alert"),
+    "save_preset": ("Save preset", "mdi:content-save"),
+    "apply_preset": ("Apply preset", "mdi:bookmark-check"),
+}
+
+
+class NeewerControlButton(NeewerEntityMixin, ButtonEntity):
+    """Expose lamp actions without separate polling entities."""
+
+    _attr_has_entity_name = True
+
+    def __init__(self, device, entry, key: str) -> None:
+        self._entry = entry
+        self._key = key
+        self._attr_name, self._attr_icon = CONTROLS[key]
+        self._setup_neewer_entity(device, entry, key)
+
+    async def async_press(self) -> None:
+        entry = self._entry
+        device = self._device
+        slot = entry.options.get(CONF_PRESET_SLOT, PRESET_SLOTS[0])
+        presets = entry.data.get(CONF_PRESETS, {})
+        if self._key == "save_preset":
+            self.hass.config_entries.async_update_entry(
+                entry,
+                data={
+                    **entry.data,
+                    CONF_PRESETS: {**presets, slot: device.saved_settings()},
+                },
+            )
+            return
+        if self._key == "apply_preset":
+            if slot not in presets:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="empty_preset"
+                )
+            success = await device.apply_preset(presets[slot])
+        elif self._key == "identify":
+            if device.is_on is None or device.effect:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="identify_state"
+                )
+            success = await device.identify()
+        else:
+            success = await device.refresh_state()
+        if not success:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="action_failed"
+            )
 
 
 class NeewerReconnectButton(NeewerEntityMixin, ButtonEntity):

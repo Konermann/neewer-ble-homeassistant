@@ -90,6 +90,43 @@ class HomeAssistantTest(unittest.IsolatedAsyncioTestCase):
         self.lost.return_value.assert_called_once()
         self.listen.return_value.assert_called_once()
 
+    async def test_presets_through_services_persist_across_reload(self):
+        hass = self.hass
+        await hass.config_entries.async_add(self.entry)
+
+        async def call(domain, action, suffix, **args):
+            target = next(
+                e for e in hass.states.async_entity_ids(domain) if e.endswith(suffix)
+            )
+            await hass.services.async_call(
+                domain, action, {"entity_id": target, **args}, blocking=True
+            )
+            await hass.async_block_till_done()
+
+        await call("select", "select_option", "preset_slot", option="2")
+        lamp = self.entry.runtime_data
+        with patch.object(lamp, "async_sync_state_after_connect", return_value=True):
+            await lamp.configure_connection(False, 0)
+        await call(
+            "light",
+            "turn_on",
+            "studio_key",
+            brightness=102,
+            color_temp_kelvin=5400,
+            transition=0.05,
+        )
+        await call("button", "press", "save_preset")
+        self.assertEqual(self.entry.data["presets"]["2"]["brightness"], 40)
+        await hass.config_entries.async_reload(self.entry.entry_id)
+        lamp = self.entry.runtime_data
+        self.client.is_connected = True
+        with patch.object(lamp, "async_sync_state_after_connect", return_value=True):
+            await lamp.configure_connection(False, 0)
+        await call("button", "press", "apply_preset")
+        self.assertEqual((lamp.brightness, lamp.color_temp_kelvin), (40, 5400))
+        self.assertTrue(lamp.is_on)
+        await hass.config_entries.async_unload(self.entry.entry_id)
+
     async def test_unavailable_setup(self):
         self.resolve.return_value = None
         with self.assertRaises(ConfigEntryNotReady):

@@ -111,6 +111,88 @@ class DeviceTest(unittest.IsolatedAsyncioTestCase):
         self.d.set_presence(True)
         self.assertTrue(self.d.available)
 
+    async def test_fades_and_restore_after_off(self):
+        await self.d.turn_on(20, 3000)
+        self.client.frames.clear()
+        await self.light.async_turn_on(
+            transition=0.24, brightness=204, color_temp_kelvin=5500
+        )
+        frames = self.client.frames
+        self.assertGreaterEqual(len(frames), 2)
+        self.assertEqual([f[3] for f in frames], sorted(f[3] for f in frames))
+        self.assertEqual((self.d.brightness, self.d.color_temp_kelvin), (80, 5500))
+        await self.light.async_turn_off(transition=0.05)
+        self.assertFalse(self.d.is_on)
+        self.assertEqual(self.d.brightness, 80)
+        await self.light.async_turn_on(transition=0.05)
+        self.assertEqual(self.client.frames[-2][3], 1)
+        self.assertEqual(self.client.frames[-1][3], 80)
+
+    async def test_unknown_fade_off_never_lights_lamp(self):
+        await self.light.async_turn_off(transition=5)
+        self.assertEqual([f[1] for f in self.client.frames], [0x81])
+
+    async def test_new_action_interrupts_fade(self):
+        fade = asyncio.create_task(self.d.transition(90, 80))
+        await self.client.ready.wait()
+        await asyncio.wait_for(self.d.set_rgb(80, 30, 60), timeout=0.5)
+        self.assertTrue(await asyncio.wait_for(fade, 0.5))
+        self.assertEqual((self.d.brightness, self.d.color_mode), (60, "hs"))
+        self.assertIsNone(self.d._stop_fade)
+
+    async def test_identify_restores_output_and_refuses_unknown(self):
+        self.assertFalse(await self.d.identify())
+        await self.d.set_rgb(250, 70, 80)
+        original = self.d.saved_settings()
+        with patch.object(asyncio, "sleep"):
+            self.assertTrue(await self.d.identify())
+            self.assertEqual(self.d.saved_settings(), original)
+            self.assertTrue(self.d.is_on)
+            await self.d.turn_off()
+            self.assertTrue(await self.d.identify())
+            self.assertFalse(self.d.is_on)
+            self.assertEqual(self.d.saved_settings(), original)
+            await self.d.set_effect("Party")
+            self.assertFalse(await self.d.identify())
+
+    async def test_recall_full_preset_in_one_write(self):
+        await self.d.set_green_magenta(17)
+        await self.d.set_effect_speed(8)
+        await self.d.set_effect_strength(4)
+        await self.d.set_effect("Explosion", 48)
+        settings = self.d.saved_settings()
+        await self.d.set_color_temp(4400)
+        await self.d.set_green_magenta(0)
+        await self.d.set_effect_strength(6)
+        steady = self.d.saved_settings()
+        self.client.frames.clear()
+        self.assertTrue(await self.d.apply_preset(settings))
+        self.assertEqual(len(self.client.frames), 1)
+        self.assertEqual(self.d.saved_settings(), settings)
+        self.assertTrue(await self.d.apply_preset(steady))
+        self.assertEqual(self.d.saved_settings(), steady)
+        self.assertIsNone(self.d.effect)
+        self.assertFalse(await self.d.apply_preset({}))
+
+    async def test_refresh_reuses_session_and_ignores_backoff(self):
+        self.d._poll_backoff_until = float("inf")
+        with (
+            patch.object(self.d, "async_get_power_status", return_value=True),
+            patch.object(
+                self.d,
+                "async_get_channel_status",
+                return_value={
+                    "state": {"mode": "cct", "brightness": 53, "color_temp": 4300}
+                },
+            ),
+            patch.object(connection, "establish_connection") as make,
+        ):
+            self.assertTrue(await self.d.refresh_state())
+            make.assert_not_called()
+        self.assertTrue(self.client.is_connected)
+        self.assertEqual((self.d.brightness, self.d.color_temp_kelvin), (53, 4300))
+        self.assertFalse(self.client.frames)
+
     async def test_preserve_state_and_error_on_failed_write(self):
         await self.light.async_turn_on(brightness=255)
         self.client.failure = len(self.client.frames)

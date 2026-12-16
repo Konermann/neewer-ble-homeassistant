@@ -67,5 +67,16 @@
       "invalid_cct_range": "Choose a range containing at least two different 100 K steps.",
       "default_color_temp_out_of_range": "The default color temperature must be within the configured range."
     }
+  },
+  "exceptions": {
+    "empty_preset": {
+      "message": "This slot is empty. Save a preset first."
+    },
+    "identify_state": {
+      "message": "Set the light to a steady color or switch it off before identifying it."
+    },
+    "action_failed": {
+      "message": "Check Bluetooth range, pause status and the selected light profile."
+    }
   }
 }

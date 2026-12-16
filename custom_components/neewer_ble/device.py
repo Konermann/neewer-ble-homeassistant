@@ -88,6 +88,7 @@ class NeewerLightDevice:
         self._has_settings = False
         self._actions = asyncio.Lock()
         self._revision = 0
+        self._stop_fade: asyncio.Event | None = None
         self._coalesced = 0
         self._pending: _Request | None = None
         self.restart_fx = restart_fx
@@ -295,6 +296,8 @@ class NeewerLightDevice:
 
     def _interrupt(self) -> int:
         """End the current group of slider updates and preempt optional reads."""
+        if self._stop_fade is not None:
+            self._stop_fade.set()
         self._pending = None
         self._revision += 1
         self._connection.interrupt_query()
@@ -377,6 +380,145 @@ class NeewerLightDevice:
     async def reconnect(self) -> bool:
         return await self.connect(fresh=True)
 
+    async def refresh_state(self) -> bool:
+        """Read power and mode on demand without tearing down a healthy session."""
+        revision = self._interrupt()
+        async with self._actions:
+            if self._closed or self._paused or revision != self._revision:
+                return False
+            try:
+                if not await self._connection.connect() or revision != self._revision:
+                    return False
+                return await self.async_sync_state_after_connect(force=True)
+            finally:
+                self._schedule_idle()
+
+    async def apply_preset(self, settings: dict[str, Any]) -> bool:
+        """Recall one complete, compatible snapshot as a single operation."""
+        if set(settings) != self.saved_settings().keys():
+            return False
+        if settings["color_mode"] == "hs" and not self.supports_rgb:
+            return False
+        if settings["effect"] and settings["effect"] not in self.effect_list:
+            return False
+        return await self._submit(
+            "preset", **{**settings, "effect": settings["effect"] or EFFECT_OFF}
+        )
+
+    async def identify(self) -> bool:
+        """Briefly change output, then restore it before accepting queued commands."""
+        self._interrupt()
+        async with self._actions:
+            if self._paused or self._closed or self.is_on is None or self.effect:
+                return False
+            original = self._state
+            level = 15 if not original.is_on or original.brightness >= 40 else 55
+            try:
+                if not await self._apply(
+                    "brightness", {"brightness": level}, time.perf_counter()
+                ):
+                    return False
+                try:
+                    await asyncio.sleep(0.65)
+                finally:
+                    restored = await self._apply(
+                        "brightness" if original.is_on else "off",
+                        {"brightness": original.brightness},
+                        time.perf_counter(),
+                    )
+                return restored
+            finally:
+                self._schedule_idle()
+
+    async def transition(
+        self,
+        duration: float,
+        brightness: int | None = None,
+        kelvin: int | None = None,
+        hs: tuple[float, float] | None = None,
+    ) -> bool:
+        """Fade at a bounded rate. A new command wakes the fade immediately."""
+        revision = self._interrupt()
+        async with self._actions:
+            if self._closed or self._paused or (hs and not self.supports_rgb):
+                return False
+            if revision != self._revision:
+                return True
+            stop = self._stop_fade = asyncio.Event()
+            try:
+                return await self._fade(stop, duration, brightness, kelvin, hs)
+            finally:
+                self._stop_fade = None
+                self._schedule_idle()
+
+    async def _fade(
+        self,
+        stop: asyncio.Event,
+        duration: float,
+        brightness: int | None,
+        kelvin: int | None,
+        hs: tuple[float, float] | None,
+    ) -> bool:
+        start = self._state
+        off = brightness == 0
+        if off and start.is_on is not True:
+            # Never light up an unknown or already dark lamp for a fade-out.
+            return await self._apply("off", {}, time.perf_counter())
+        kind = "hs" if hs else "cct" if kelvin is not None else "brightness"
+        initial = start.brightness if start.is_on is True else 1
+        target = 1 if off else brightness or start.brightness
+        # Avoid restarting a scene on every step on compatibility firmware.
+        if start.effect and kind == "brightness" and self.restart_fx:
+            return await self._apply(
+                "off" if off else kind,
+                {} if off else {"brightness": target},
+                time.perf_counter(),
+            )
+
+        loop = asyncio.get_running_loop()
+        began = loop.time()
+        previous = None
+        while not stop.is_set():
+            fraction = (
+                min(1.0, (loop.time() - began) / duration) if duration > 0 else 1.0
+            )
+
+            def blend(a: float, b: float, t: float = fraction) -> int:
+                return round(a + (b - a) * t)
+
+            changes = {"brightness": blend(initial, target)}
+            if hs:
+                hue, sat = hs
+                if start.color_mode == "hs":
+                    arc = (hue - start.hue + 180) % 360 - 180
+                    hue = blend(start.hue, start.hue + arc) % 360
+                    sat = blend(start.saturation, sat)
+                changes.update(hue=round(hue), saturation=round(sat))
+            elif kelvin is not None:
+                changes["color_temp"] = self._protocol.normalize_kelvin(
+                    blend(start.color_temp, kelvin)
+                )
+            if changes != previous:
+                if not await self._apply(kind, changes, time.perf_counter()):
+                    return False
+                previous = changes
+            if fraction >= 1:
+                if off and not stop.is_set():
+                    return await self._apply(
+                        "off", {"brightness": start.brightness}, time.perf_counter()
+                    )
+                return True
+            # Schedule by elapsed time, skipping missed steps on a slow proxy.
+            remaining = began + duration - loop.time()
+            if remaining > 0:
+                try:
+                    await asyncio.wait_for(
+                        stop.wait(), min(remaining, max(0.1, duration / 120))
+                    )
+                except TimeoutError:
+                    pass
+        return True
+
     async def turn_on(
         self,
         brightness: int | None = None,
@@ -443,7 +585,7 @@ class NeewerLightDevice:
         changes = {key: value for key, value in fields.items() if value is not None}
         pending = self._pending
         if pending and (
-            (kind == pending.kind and kind not in ("on", "off", "effect"))
+            (kind == pending.kind and kind not in ("on", "off", "effect", "preset"))
             or {kind, pending.kind} == {"cct", "brightness"}
         ):
             if kind == "cct":
@@ -698,10 +840,10 @@ class NeewerLightDevice:
             self._record_poll_result(False)
             return False
 
-    async def async_sync_state_after_connect(self) -> bool:
+    async def async_sync_state_after_connect(self, *, force: bool = False) -> bool:
         """Try once to sync power and color state after a new BLE connection."""
         if (
-            self._poll_backoff_remaining()
+            (not force and self._poll_backoff_remaining())
             or self._pending is not None
             or self._closed
             or self._paused
@@ -853,7 +995,7 @@ class NeewerLightDevice:
                 query_timeout_for_failures(self._poll_failures, self.rssi) * 1000,
                 1,
             ),
-            "status_query_mode": "connect_only",
+            "status_query_mode": "connect_and_manual",
             "poll_failures": self._poll_failures,
             "poll_backoff_remaining_s": self._poll_backoff_remaining(),
             "last_poll_skip_reason": self._last_poll_skip_reason,
