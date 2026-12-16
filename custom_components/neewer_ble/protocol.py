@@ -64,7 +64,7 @@ class NeewerProtocol:
         green_magenta: int = 0,
     ) -> list[int]:
         """Build a CCT command."""
-        temp_protocol = self.internal_to_protocol_temp(color_temp)
+        temp_protocol = self._temperature_byte(color_temp)
         gm_protocol = green_magenta_to_protocol(green_magenta)
 
         if self.light_type == 1:
@@ -157,38 +157,19 @@ class NeewerProtocol:
 
     def build_temp_only_command(self, color_temp: int) -> list[int]:
         """Build a temperature-only command for older CCT-only lights."""
-        temp_protocol = self.internal_to_protocol_temp(color_temp)
+        temp_protocol = self._temperature_byte(color_temp)
         return add_checksum([0x78, STD_TEMP_CMD, 0x01, temp_protocol])
 
-    def kelvin_to_internal(self, kelvin: int) -> int:
-        """Convert Kelvin to the internal 0-100 color temperature scale."""
-        min_k, max_k = self._model_info.cct_range
-        kelvin = max(min_k, min(max_k, kelvin))
-        return int(((kelvin - min_k) / (max_k - min_k)) * 100)
+    def normalize_kelvin(self, kelvin: int) -> int:
+        """Return the closest temperature the lamp can represent."""
+        low, high = self._protocol_temp_range()
+        return 100 * max(low, min(high, (kelvin + 50) // 100))
 
-    def internal_to_kelvin(self, internal: int) -> int:
-        """Convert internal 0-100 color temperature to Kelvin."""
-        min_k, max_k = self._model_info.cct_range
-        return int(min_k + (internal / 100) * (max_k - min_k))
+    def _temperature_byte(self, kelvin: int) -> int:
+        return self.normalize_kelvin(kelvin) // 100
 
-    def internal_to_protocol_temp(self, internal: int) -> int:
-        """Convert internal 0-100 color temperature to protocol value."""
-        min_k, max_k = self._model_info.cct_range
-        internal = max(0, min(100, internal))
-        min_protocol = round(min_k / 100)
-        max_protocol = round(max_k / 100)
-        return round(min_protocol + (internal / 100) * (max_protocol - min_protocol))
-
-    def protocol_temp_to_internal(self, protocol_temp: int) -> int:
-        """Convert protocol color temperature units to internal 0-100 scale."""
-        min_protocol, max_protocol = self._protocol_temp_range()
-        if min_protocol == max_protocol:
-            return 0
-
-        protocol_temp = max(min_protocol, min(max_protocol, protocol_temp))
-        return round(
-            ((protocol_temp - min_protocol) / (max_protocol - min_protocol)) * 100
-        )
+    def _kelvin(self, value: int) -> int:
+        return self.normalize_kelvin(value * 100)
 
     def parse_state_payload(self, data: bytes | list[int]) -> dict[str, Any] | None:
         """Parse a light state payload from a status/query response."""
@@ -212,9 +193,11 @@ class NeewerProtocol:
             state = {
                 "mode": "cct",
                 "brightness": command[3],
-                "color_temp": self.protocol_temp_to_internal(command[4]),
+                "color_temp": self._kelvin(command[4]),
             }
-            if len(command) > 5:
+            if len(command) > 5 and (
+                command[2] >= 3 or command[5] != calculate_checksum(command[:5])
+            ):
                 state["green_magenta"] = command[5] - GM_NEUTRAL
             return state
 
@@ -224,7 +207,7 @@ class NeewerProtocol:
         if mode == INF_SCENE_CMD:
             nested_command = self._extract_infinity_scene_payload(command)
             if nested_command is not None:
-                return self._parse_effect_state(nested_command)
+                return self._parse_effect_state(nested_command, wrapped=True)
 
         return None
 
@@ -259,7 +242,7 @@ class NeewerProtocol:
         strength = max(0, min(10, strength))
         bright_min = max(0, brightness - (strength * 10))
         bright_max = max(1, brightness)
-        temp = self.internal_to_protocol_temp(color_temp)
+        temp = self._temperature_byte(color_temp)
         temp_min, temp_max = self._protocol_temp_range()
         hue_low, hue_high = _split_hue(hue)
         saturation = max(0, min(100, saturation))
@@ -281,9 +264,7 @@ class NeewerProtocol:
         elif effect_id == 10:
             payload.extend([brightness, special, speed])
         elif effect_id == 11:
-            payload.extend(
-                [bright_min, bright_max, temp, gm_protocol, speed, sparks]
-            )
+            payload.extend([bright_min, bright_max, temp, gm_protocol, speed, sparks])
         elif effect_id == 12:
             payload.extend([brightness, 0, 0, 104, 1, speed])
         elif effect_id == 13:
@@ -306,7 +287,7 @@ class NeewerProtocol:
     def _protocol_temp_range(self) -> tuple[int, int]:
         """Return min/max color temperature values in protocol units."""
         min_k, max_k = self._model_info.cct_range
-        return round(min_k / 100), round(max_k / 100)
+        return (min_k + 99) // 100, max_k // 100
 
     def _extract_state_command(self, data: bytes | list[int]) -> list[int] | None:
         """Return an embedded Neewer command from a status response."""
@@ -334,82 +315,63 @@ class NeewerProtocol:
         command: list[int],
     ) -> list[int] | None:
         """Return the nested scene payload from a wrapped Infinity scene command."""
-        try:
-            payload_mode_index = command.index(INF_SCENE_PAYLOAD_CMD)
-        except ValueError:
+        # Six address bytes precede the nested opcode. An address byte
+        # can itself be 0x8B, so do not scan the MAC for the opcode.
+        if len(command) < 12 or command[9] != INF_SCENE_PAYLOAD_CMD:
             return None
+        return [0x78, INF_SCENE_PAYLOAD_CMD, command[2] - 7, *command[10:]]
 
-        if payload_mode_index + 1 >= len(command):
+    def _parse_effect_state(
+        self, command: list[int], *, wrapped: bool = False
+    ) -> dict[str, Any] | None:
+        """Decode only payload bytes, never the trailing checksum."""
+        data = command[3 : 3 + command[2]]
+        if len(data) < 2:
             return None
-
-        nested = [
-            0x78,
-            INF_SCENE_PAYLOAD_CMD,
-            len(command) - payload_mode_index - 1,
-        ]
-        nested.extend(command[payload_mode_index + 1 :])
-        return nested
-
-    def _parse_effect_state(self, command: list[int]) -> dict[str, Any] | None:
-        """Parse a scene/FX payload."""
         if self.light_type == 0 and command[1] == STD_SCENE_CMD:
-            return {
-                "mode": "effect",
-                "brightness": command[3],
-                "effect_id": command[4],
-            }
+            return {"mode": "effect", "brightness": data[0], "effect_id": data[1]}
 
-        effect_id = command[3]
-        state: dict[str, Any] = {"mode": "effect", "effect_id": effect_id}
-
-        if len(command) > 4:
-            state["brightness"] = command[4]
-
-        if effect_id in (1, 2, 3, 4, 6, 8) and len(command) > 5:
-            state["color_temp"] = self.protocol_temp_to_internal(command[5])
-            if len(command) > 6 and effect_id != 1:
-                state["green_magenta"] = command[6] - GM_NEUTRAL
-            if len(command) > 7:
-                state["effect_speed"] = command[7]
-            elif len(command) > 6:
-                state["effect_speed"] = command[6]
-            if len(command) > 8:
-                state["effect_strength"] = command[8]
-        elif effect_id in (5, 11, 16) and len(command) > 6:
-            state["brightness"] = command[5]
-            state["color_temp"] = self.protocol_temp_to_internal(command[6])
-            if len(command) > 7:
-                state["green_magenta"] = command[7] - GM_NEUTRAL
-            if len(command) > 8:
-                state["effect_speed"] = command[8]
-            if len(command) > 9:
-                state["effect_strength"] = command[9]
-        elif effect_id in (7, 9) and len(command) > 7:
-            state["hue"] = command[5] + (256 * command[6])
-            state["saturation"] = command[7]
-            if len(command) > 8:
-                state["effect_speed"] = command[8]
-        elif effect_id in (10, 17, 18) and len(command) > 6:
-            state["effect_strength"] = command[5]
-            state["effect_speed"] = command[6]
-        elif effect_id == 13 and len(command) > 5:
-            state["color_temp"] = self.protocol_temp_to_internal(command[5])
-            if len(command) > 7:
-                state["effect_speed"] = command[7]
-        elif effect_id == 14 and len(command) > 9:
-            state["brightness"] = command[6]
-            if command[4] == 0:
-                state["color_temp"] = self.protocol_temp_to_internal(command[9])
+        effect = data[0]
+        if not wrapped and command[1] == INF_SCENE_PAYLOAD_CMD:
+            # Hybrid firmware shares ID 14 between CCT and HSI loops.
+            if effect == 14:
+                effect = 15 if data[1] == 1 else 14
+            elif 15 <= effect <= 17:
+                effect += 1
+        state = {"mode": "effect", "effect_id": effect, "brightness": data[1]}
+        if effect in (1, 2, 3, 4, 6, 8) and len(data) >= 4:
+            state["color_temp"] = self._kelvin(data[2])
+            if effect == 1:
+                state["effect_speed"] = data[3]
+            elif len(data) >= 5:
+                state.update(green_magenta=data[3] - GM_NEUTRAL, effect_speed=data[4])
+                if effect == 4 and len(data) >= 6:
+                    state["effect_strength"] = data[5]
+        elif effect in (5, 11, 16) and len(data) >= 6:
+            state.update(
+                brightness=data[2],
+                color_temp=self._kelvin(data[3]),
+                green_magenta=data[4] - GM_NEUTRAL,
+                effect_speed=data[5],
+            )
+            if effect == 11 and len(data) >= 7:
+                state["effect_strength"] = data[6]
+        elif effect in (7, 9) and len(data) >= 6:
+            state.update(
+                hue=data[2] + 256 * data[3], saturation=data[4], effect_speed=data[5]
+            )
+        elif effect in (10, 17, 18) and len(data) >= 4:
+            state.update(effect_strength=data[2], effect_speed=data[3])
+        elif effect == 12 and len(data) >= 7:
+            state["effect_speed"] = data[6]
+        elif effect == 13 and len(data) >= 5:
+            state["effect_speed"] = data[4]
+        elif effect in (14, 15) and len(data) >= 8:
+            state.update(brightness=data[3], effect_speed=data[7])
+            if effect == 14:
+                state["color_temp"] = self._kelvin(data[6])
             else:
-                state["hue"] = command[7] + (256 * command[8])
-            if len(command) > 10:
-                state["effect_speed"] = command[10]
-        elif effect_id == 15 and len(command) > 8:
-            state["brightness"] = command[6]
-            state["hue"] = command[7] + (256 * command[8])
-            if len(command) > 10:
-                state["effect_speed"] = command[10]
-
+                state["hue"] = data[4] + 256 * data[5]
         return state
 
 

@@ -70,7 +70,7 @@ CCT_NUMBER_DESCRIPTIONS = (
         icon="mdi:thermometer",
         native_min_value=1000,
         native_max_value=10000,
-        native_step=1,
+        native_step=100,
         native_unit_of_measurement="K",
     ),
     RuntimeNumberDescription(
@@ -128,7 +128,7 @@ NUMBER_DESCRIPTIONS = (
         icon="mdi:thermometer",
         native_min_value=1000,
         native_max_value=10000,
-        native_step=1,
+        native_step=100,
         native_unit_of_measurement="K",
         default_value=0,
     ),
@@ -139,7 +139,7 @@ NUMBER_DESCRIPTIONS = (
         icon="mdi:thermometer-low",
         native_min_value=1000,
         native_max_value=10000,
-        native_step=1,
+        native_step=100,
         native_unit_of_measurement="K",
         default_value=0,
     ),
@@ -150,7 +150,7 @@ NUMBER_DESCRIPTIONS = (
         icon="mdi:thermometer-high",
         native_min_value=1000,
         native_max_value=10000,
-        native_step=1,
+        native_step=100,
         native_unit_of_measurement="K",
         default_value=0,
     ),
@@ -306,7 +306,7 @@ class NeewerOptionNumber(NeewerEntityMixin, NumberEntity):
         if self._description.key == CONF_DEFAULT_COLOR_TEMP:
             return self._current_cct_range[0]
         if self._description.key == CONF_CCT_MAX_KELVIN:
-            return self._current_cct_range[0] + 1
+            return self._current_cct_range[0] + 100
         return self._description.native_min_value
 
     @property
@@ -315,7 +315,7 @@ class NeewerOptionNumber(NeewerEntityMixin, NumberEntity):
         if self._description.key == CONF_DEFAULT_COLOR_TEMP:
             return self._current_cct_range[1]
         if self._description.key == CONF_CCT_MIN_KELVIN:
-            return self._current_cct_range[1] - 1
+            return self._current_cct_range[1] - 100
         return self._description.native_max_value
 
     async def async_set_native_value(self, value: float) -> None:

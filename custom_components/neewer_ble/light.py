@@ -84,7 +84,7 @@ class NeewerBLELight(NeewerEntityMixin, LightEntity):
     def brightness(self) -> int | None:
         """Return the brightness of this light between 0..255."""
         # Convert 0-100 to 0-255
-        return int(self._device.brightness * 2.55)
+        return round(self._device.brightness * 255 / 100)
 
     @property
     def color_mode(self) -> ColorMode:
@@ -153,7 +153,11 @@ class NeewerBLELight(NeewerEntityMixin, LightEntity):
         hs_color = kwargs.get(ATTR_HS_COLOR)
 
         # Convert HA brightness (0-255) to Neewer (0-100)
-        brightness_pct = int(brightness / 2.55) if brightness is not None else None
+        brightness_pct = (
+            None
+            if brightness is None
+            else (max(1, round(brightness * 100 / 255)) if brightness else 0)
+        )
 
         if has_effect and effect is not None:
             await self._device.set_effect(effect, brightness_pct)

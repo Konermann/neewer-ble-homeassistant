@@ -59,7 +59,7 @@ class NeewerLightDevice:
 
         self._is_on: bool | None = None
         self._brightness = default_brightness
-        self._color_temp = self._protocol.kelvin_to_internal(default_color_temp)
+        self._color_temp = self._protocol.normalize_kelvin(default_color_temp)
         self._hue = 0
         self._saturation = 100
         self._green_magenta = 0
@@ -165,7 +165,7 @@ class NeewerLightDevice:
     @property
     def color_temp_kelvin(self) -> int:
         """Return color temperature in Kelvin."""
-        return self._protocol.internal_to_kelvin(self._color_temp)
+        return self._color_temp
 
     @property
     def effect(self) -> str | None:
@@ -255,7 +255,7 @@ class NeewerLightDevice:
             self._brightness = max(0, min(100, brightness))
 
         if color_temp_kelvin is not None:
-            self._color_temp = self._protocol.kelvin_to_internal(color_temp_kelvin)
+            self._color_temp = self._protocol.normalize_kelvin(color_temp_kelvin)
             self._color_mode = "cct"
 
         if self.supports_rgb and hue is not None:
@@ -353,7 +353,7 @@ class NeewerLightDevice:
 
     async def set_color_temp(self, kelvin: int) -> bool:
         """Set color temperature in Kelvin."""
-        self._color_temp = self._protocol.kelvin_to_internal(kelvin)
+        self._color_temp = self._protocol.normalize_kelvin(kelvin)
         self._color_mode = "cct"
 
         if self._is_on is False:
@@ -737,7 +737,7 @@ class NeewerLightDevice:
             self._brightness = max(0, min(100, int(state["brightness"])))
 
         if "color_temp" in state:
-            self._color_temp = max(0, min(100, int(state["color_temp"])))
+            self._color_temp = self._protocol.normalize_kelvin(int(state["color_temp"]))
 
         if "hue" in state:
             self._hue = max(0, min(360, int(state["hue"])))

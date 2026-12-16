@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass
 from typing import Any
 
@@ -16,8 +15,6 @@ from .const import (
     CONF_SUPPORTS_RGB,
     MODEL_AUTO,
 )
-
-_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -39,7 +36,6 @@ SUPPORTED_MODELS: dict[str, ModelInfo] = {
     # MS Series (COB lights) - Infinity protocol
     "20220035": ModelInfo("MS150B", False, (2700, 6500), False, 1),
     "20230080": ModelInfo("MS60C", True, (2700, 6500), False, 1),
-
     # RGB Panel lights - Standard protocol (type 0)
     "RGB660PRO": ModelInfo("RGB660 PRO", True, (3200, 5600), False, 0),
     "RGB660": ModelInfo("RGB660", True, (3200, 5600), False, 0),
@@ -48,25 +44,22 @@ SUPPORTED_MODELS: dict[str, ModelInfo] = {
     "RGB530PRO": ModelInfo("RGB530 PRO", True, (3200, 5600), False, 0),
     "RGB176": ModelInfo("RGB176", True, (3200, 5600), False, 0),
     "RGB960": ModelInfo("RGB960", True, (3200, 5600), False, 0),
-
     # SL/SNL Series (Bi-color panels) - CCT-only lights use separate commands
     "SL80": ModelInfo("SL-80", False, (3200, 8500), True, 0),
     "SNL660": ModelInfo("SNL-660", False, (3200, 5600), True, 0),
     "SNL530": ModelInfo("SNL-530", False, (3200, 5600), True, 0),
     "SNL480": ModelInfo("SNL-480", False, (3200, 5600), True, 0),
-
-    # GL Series (Key lights) - Infinity protocol
+    # GL1 Pro uses separate CCT commands. Preserve the numeric GL1 profile.
+    "GL1PRO": ModelInfo("GL1 Pro", False, (2900, 7000), True, 0),
+    "GL1C": ModelInfo("GL1C", True, (2900, 7000), False, 1),
     "20220001": ModelInfo("GL1", False, (2900, 7000), False, 1),
-
     # CB Series - Infinity protocol
     "20220051": ModelInfo("CB100C", True, (2700, 6500), False, 1),
     "20220055": ModelInfo("CB300B", False, (2700, 6500), False, 1),
-
     # RGB512/RGB800 - Infinity-hybrid (type 2)
     "RGB512": ModelInfo("RGB512", True, (2500, 10000), False, 2),
     "RGB800": ModelInfo("RGB800", True, (2500, 10000), False, 2),
-
-    # Light wands - Standard protocol
+    # Light wands - standard and Infinity-hybrid
     "RGB1": ModelInfo("RGB1", True, (3200, 5600), False, 0),
     "TL60": ModelInfo("TL60 RGB", True, (2700, 6500), False, 0),
     "TL97C": ModelInfo("TL97C RGB", True, (2500, 8500), False, 2),
@@ -75,7 +68,9 @@ SUPPORTED_MODELS: dict[str, ModelInfo] = {
 UNKNOWN_MODEL = ModelInfo("Unknown", False, (3200, 5600), False, 0)
 
 
-def normalize_model_info(model_info: ModelInfo | dict[str, Any] | None) -> ModelInfo | None:
+def normalize_model_info(
+    model_info: ModelInfo | dict[str, Any] | None,
+) -> ModelInfo | None:
     """Return a typed model info object for older dict-style callers."""
     if model_info is None or isinstance(model_info, ModelInfo):
         return model_info
@@ -98,37 +93,33 @@ def is_neewer_device(name: str | None) -> bool:
     return "NEEWER" in name_upper or name_upper.startswith("NW-")
 
 
-def detect_model(name: str) -> ModelInfo:
-    """Detect model info from a BLE device name."""
-    name_upper = name.upper()
-    name_clean = (
-        name_upper.replace("NEEWER-", "")
+def _normalize(name: str) -> str:
+    return (
+        name.upper()
         .replace("NEEWER", "")
+        .removeprefix("NW-")
         .replace("-", "")
         .replace(" ", "")
     )
-    if not name_clean:
-        _LOGGER.debug("Unknown model, using defaults for: %s", name)
-        return UNKNOWN_MODEL
 
-    for code, info in SUPPORTED_MODELS.items():
-        code_clean = code.upper().replace("-", "").replace(" ", "")
-        model_name_clean = info.name.upper().replace("-", "").replace(" ", "")
-        if (
-            code_clean in name_clean
-            or model_name_clean in name_clean
-            or (len(name_clean) >= 4 and name_clean in code_clean)
-            or (len(name_clean) >= 4 and name_clean in model_name_clean)
-        ):
-            _LOGGER.debug(
-                "Detected model: %s (light_type=%d, cct_only=%s)",
-                info.name,
-                info.light_type,
-                info.cct_only,
-            )
-            return info
 
-    _LOGGER.debug("Unknown model, using defaults for: %s", name)
+# Match full model codes before shorter prefixes such as RGB1 and GL1.
+_ALIASES = {
+    _normalize(alias): profile
+    for code, profile in SUPPORTED_MODELS.items()
+    for alias in (code, profile.name)
+}
+_LONGEST_FIRST = sorted(_ALIASES, key=len, reverse=True)
+
+
+def detect_model(name: str) -> ModelInfo:
+    """Ignore the per-device suffix and prefer the most specific known alias."""
+    model = _normalize(name.partition("&")[0])
+    if model in _ALIASES:
+        return _ALIASES[model]
+    for alias in _LONGEST_FIRST:
+        if alias in model:
+            return _ALIASES[alias]
     return UNKNOWN_MODEL
 
 
@@ -150,7 +141,9 @@ def model_options() -> dict[str, str]:
     options.update(
         {
             code: f"{info.name} ({code})"
-            for code, info in sorted(SUPPORTED_MODELS.items(), key=lambda item: item[1].name)
+            for code, info in sorted(
+                SUPPORTED_MODELS.items(), key=lambda item: item[1].name
+            )
         }
     )
     return options

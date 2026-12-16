@@ -40,7 +40,8 @@ support for additional devices.
 | Status | Models |
 | --- | --- |
 | Tested | **MS150B**, **CB100C** |
-| Expected to work | MS60C, RGB660 / RGB660 PRO, RGB480 / RGB530, SL-80, SNL-660, GL1, CB300B, RGB1, TL60 RGB |
+| Reported working by contributors | TL97C RGB, GL1 Pro |
+| Expected to work | GL1C, MS60C, RGB660 / RGB660 PRO, RGB480 / RGB530, SL-80, SNL-660, GL1, CB300B, RGB1, TL60 RGB |
 
 Unknown Neewer BLE lights may still work with model/capability overrides.
 
@@ -206,6 +207,7 @@ python3 -m unittest discover -s tests
 
 This integration builds on reverse-engineered Neewer BLE protocol work from:
 
+- [Yurij Mikhalevich’s integration](https://github.com/yurijmikhalevich/neewer-ble-homeassistant) for GL1 profiles and ideas for Kelvin handling, state updates and discovery
 - [NeewerLite](https://github.com/keefo/NeewerLite)
 - [NeewerLite-Python](https://github.com/taburineagle/NeewerLite-Python)
 

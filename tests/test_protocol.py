@@ -9,9 +9,7 @@ import unittest
 from pathlib import Path
 
 
-COMPONENT_DIR = (
-    Path(__file__).resolve().parents[1] / "custom_components" / "neewer_ble"
-)
+COMPONENT_DIR = Path(__file__).resolve().parents[1] / "custom_components" / "neewer_ble"
 PACKAGE_NAME = "neewer_ble"
 
 
@@ -44,6 +42,69 @@ protocol = load_component_module("protocol")
 class NeewerProtocolTest(unittest.TestCase):
     """Verify generated Neewer BLE command bytes."""
 
+    def test_specific_model_aliases(self):
+        for code, model in models.SUPPORTED_MODELS.items():
+            for name in (f"NW-{code}&FFFFFFFF", f"NEEWER-{model.name}"):
+                with self.subTest(name=name):
+                    self.assertEqual(models.detect_model(name), model)
+        self.assertEqual(models.detect_model("NEEWER-RGB"), models.UNKNOWN_MODEL)
+        self.assertTrue(models.detect_model("NEEWER-GL1 Pro").cct_only)
+        self.assertEqual(models.detect_model("NW-20220001").light_type, 1)
+
+    def test_all_representable_temperatures(self):
+        for model in models.SUPPORTED_MODELS.values():
+            p = protocol.NeewerProtocol(model, lambda: [0] * 6)
+            low, high = model.cct_range
+            self.assertEqual(p.normalize_kelvin(low - 100), low)
+            self.assertEqual(p.normalize_kelvin(high + 100), high)
+            self.assertEqual(p.normalize_kelvin(low + 50), low + 100)
+            for k in range(low, high + 1, 100):
+                with self.subTest(model=model.name, kelvin=k):
+                    cmd = p.build_cct_command(60, k)
+                    self.assertEqual(cmd[11 if model.light_type == 1 else 4], k // 100)
+                    self.assertEqual(p.build_temp_only_command(k)[3], k // 100)
+                    self.assertEqual(p.normalize_kelvin(k), k)
+
+    def test_tl97c_hybrid(self):
+        model = models.model_from_options(
+            "Unknown", {const.CONF_MODEL_OVERRIDE: "TL97C"}
+        )
+        self.assertEqual(model, models.detect_model("NEEWER-TL97C"))
+        self.assertEqual(
+            models.default_color_temp_for_options("NEEWER-TL97C", {}), 2500
+        )
+        self.assertTrue(model.rgb)
+        p = protocol.NeewerProtocol(model, lambda: [])
+        self.assertEqual(
+            p.build_cct_command(60, 8500, -20), [120, 135, 3, 60, 85, 30, 177]
+        )
+        self.assertEqual(
+            p.build_hsi_command(300, 90, 75)[:-1], [120, 134, 4, 44, 1, 90, 75]
+        )
+        self.assertEqual(p.build_effect_commands(1, 60, 5500, 0, 0)[0][1], 0x8B)
+
+    def test_extended_scene_round_trip(self):
+        for code in ("TL97C", "20220051"):
+            p = protocol.NeewerProtocol(
+                models.SUPPORTED_MODELS[code], lambda: [139, 2, 3, 4, 5, 6]
+            )
+            for effect in range(1, 19):
+                with self.subTest(model=code, effect=effect):
+                    frame = p.build_effect_commands(effect, 60, 5500, 300, 90, 0, 3, 4)[
+                        -1
+                    ]
+                    state = p.parse_state_payload(frame)
+                    self.assertEqual(state["effect_id"], effect)
+                    self.assertEqual(state["brightness"], 60)
+                    self.assertEqual(state["effect_speed"], 3)
+                    self.assertIn(state.get("effect_strength"), (None, 4))
+
+    def test_infinity_standby(self):
+        p = protocol.NeewerProtocol(
+            models.SUPPORTED_MODELS["20220051"], lambda: [1] * 6
+        )
+        self.assertEqual(p.build_power_command(False)[-3:-1], [0x81, 2])
+
     def test_checksum_wraps_to_single_byte(self) -> None:
         """Checksum is the low byte of the command sum."""
         self.assertEqual(protocol.calculate_checksum([0x78, 0x81, 0x01, 0x02]), 0xFC)
@@ -63,12 +124,8 @@ class NeewerProtocolTest(unittest.TestCase):
         model = models.ModelInfo("MS150B", False, (2700, 6500), False, 1)
         neewer_protocol = protocol.NeewerProtocol(model, lambda: [1, 2, 3, 4, 5, 6])
 
-        warm = neewer_protocol.build_cct_command(
-            50, neewer_protocol.kelvin_to_internal(2700)
-        )
-        cool = neewer_protocol.build_cct_command(
-            50, neewer_protocol.kelvin_to_internal(6500)
-        )
+        warm = neewer_protocol.build_cct_command(50, 2700)
+        cool = neewer_protocol.build_cct_command(50, 6500)
 
         self.assertEqual(warm[11], 27)
         self.assertEqual(cool[11], 65)
@@ -80,7 +137,7 @@ class NeewerProtocolTest(unittest.TestCase):
 
         command = neewer_protocol.build_cct_command(
             50,
-            neewer_protocol.kelvin_to_internal(2700),
+            2700,
             green_magenta=-10,
         )
 
@@ -104,7 +161,7 @@ class NeewerProtocolTest(unittest.TestCase):
         commands = neewer_protocol.build_effect_commands(
             6,
             50,
-            neewer_protocol.kelvin_to_internal(2700),
+            2700,
             240,
             100,
         )
@@ -126,7 +183,7 @@ class NeewerProtocolTest(unittest.TestCase):
         commands = neewer_protocol.build_effect_commands(
             4,
             80,
-            neewer_protocol.kelvin_to_internal(2700),
+            2700,
             240,
             100,
             green_magenta=-5,
@@ -150,7 +207,7 @@ class NeewerProtocolTest(unittest.TestCase):
             {
                 "mode": "cct",
                 "brightness": 50,
-                "color_temp": 0,
+                "color_temp": 2700,
                 "green_magenta": 0,
             },
         )
@@ -188,7 +245,7 @@ class NeewerProtocolTest(unittest.TestCase):
             {
                 "mode": "cct",
                 "brightness": 75,
-                "color_temp": 100,
+                "color_temp": 6500,
                 "green_magenta": 0,
             },
         )
