@@ -8,7 +8,9 @@
   >
 </p>
 
-[![Home Assistant Marketplace](https://img.shields.io/badge/Home%20Assistant-Marketplace-18BCF2.svg)](https://www.home-assistant.io/integrations/marketplace/)
+<!-- ha-marketplace:exclude-start -->
+[![Open Neewer BLE Lights Extended in Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Konermann&repository=neewer-ble-homeassistant&category=integration)
+<!-- ha-marketplace:exclude-end -->
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Control Neewer LED lights from Home Assistant over Bluetooth Low Energy (BLE).
@@ -17,11 +19,13 @@ This repository is a fork of
 [darinlarimore/neewer-ble-homeassistant](https://github.com/darinlarimore/neewer-ble-homeassistant).
 
 This fork adds model overrides, connection controls, studio presets, effects
-and Bluetooth diagnostics. The original integration and this fork both use the
-`neewer_ble` domain. Install only one at a time.
+and Bluetooth diagnostics. **Neewer BLE Lights** and **Neewer BLE Lights
+Extended** both use the `neewer_ble` domain. Marketplace allows only one of
+them to be installed at a time. If you already use Extended, update the
+existing repository and keep your lamp configuration.
 
 **Home Assistant 2026.11 and newer includes Marketplace.** You can install and
-update this integration there without installing HACS. See [Installation](#installation).
+update this integration there without installing HACS.
 
 ## Highlights
 
@@ -47,40 +51,36 @@ Unknown Neewer BLE lights may still work with model/capability overrides.
 
 ## Requirements
 
-- Home Assistant 2024.5.0 or newer for this beta (uses config entry runtime data)
+- Home Assistant 2024.5.0 or newer (uses config entry runtime data)
 - A Bluetooth adapter on the Home Assistant host, or an ESPHome Bluetooth Proxy
 - A Neewer light with Bluetooth control enabled
 
+<!-- ha-marketplace:exclude-start -->
 ## Installation
 
 ### Home Assistant 2026.11 or newer
 
-1. Open **Settings → Marketplace** and look for **Neewer BLE Lights Extended**.
-   If Marketplace migrated your previous HACS installation, open the existing
-   repository. You can skip the next step.
-2. Select **Add from link**, connect GitHub when prompted, and enter
-   `Konermann/neewer-ble-homeassistant`. Choose **Integration** if asked.
-3. Open the repository, install it, and restart Home Assistant. For a first
+1. [Open Neewer BLE Lights Extended in Marketplace](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Konermann&repository=neewer-ble-homeassistant&category=integration).
+   You can also use **Settings → Marketplace → Add from link** and enter
+   `Konermann/neewer-ble-homeassistant`. Connect GitHub if prompted and select
+   **Integration**. Check that the repository owner is **Konermann**.
+2. Select **Install** and restart Home Assistant if prompted. For a first
    installation, add your lamp under **Settings → Devices & services**.
-4. Future updates appear under **Settings → Updates**. Restart after updating.
+3. Future updates appear under **Settings → Updates**. Restart after updating.
 
 If **Get HACS** stops because Marketplace replaced HACS, you can leave the
 installer stopped. Marketplace still reads this project's `hacs.json` metadata.
 See [Home Assistant Marketplace](https://www.home-assistant.io/integrations/marketplace/)
 and [migration from HACS](https://contributors.home-assistant.io/marketplace/how-it-works/).
 
-### Testing a beta or returning to stable
+### Updating from a beta or an earlier release
 
-Make a backup before testing. In Marketplace, open the repository menu and
-choose **Install another version**. Select `0.4.0b5` for this beta and restart.
-For ongoing beta updates, open **Settings → Devices & services → Marketplace**,
-select the Neewer repository device, enable its disabled **Pre-release** entity
-and turn on the switch. Custom repositories may take up to 48 hours to refresh.
-
-To go back, turn off **Pre-release**, select the last stable version
-(`0.3.19` when this beta was published) from the same menu and restart.
-Keep the existing Neewer configuration entry. Older versions do not provide
-beta-only controls. See [Marketplace versions](https://contributors.home-assistant.io/marketplace/guides/releases/).
+Make a backup before updating. In Marketplace, open **Neewer BLE Lights
+Extended**. From the repository menu choose **Install another version**,
+select `0.4.0` and restart. If the version is missing, refresh the repository
+information from that menu. To stay on stable releases, turn off the
+repository's **Pre-release** switch if you enabled it. See
+[Marketplace versions](https://contributors.home-assistant.io/marketplace/guides/releases/).
 
 ### Home Assistant before 2026.11
 
@@ -93,6 +93,7 @@ Extended** and restart Home Assistant.
 Copy only `custom_components/neewer_ble` from the chosen release into the
 Home Assistant `config/custom_components/` directory, then restart Home Assistant.
 Use one installation method at a time.
+<!-- ha-marketplace:exclude-end -->
 
 <details>
 <summary><strong>Setup</strong></summary>
@@ -163,8 +164,12 @@ Assistant frontend on startup on versions supporting asynchronous static paths
 (2024.7 and newer). It leaves existing dashboards unchanged.
 
 1. Restart Home Assistant after updating, then reload the browser or app.
-2. Edit a dashboard, choose **Add card** and search for **Neewer Live Brightness**.
-   Check the light entity in the code editor, especially if you have multiple lamps.
+2. Open a dashboard you created. If you only have the built-in Overview, go to
+   **Settings → Dashboards → Add dashboard → New dashboard from scratch**.
+   The [automatic Overview](https://www.home-assistant.io/dashboards/dashboards/)
+   only lets you choose favorites and other preset sections.
+3. Edit the new dashboard, choose **Add card** in a section and search for
+   **Neewer Live Brightness**. Check the light entity in the code editor.
    You can also add a manual card with the following YAML, substituting your light ID.
 
 ```yaml
@@ -332,6 +337,7 @@ and simulated BLE failures, use Python 3.14.2+ in an isolated environment.
 python3.14 -m venv .venv
 .venv/bin/python -m pip install -r requirements-test.txt
 .venv/bin/python -m unittest discover -s tests
+node --test tests/live-brightness.test.mjs
 ```
 
 These tests use Home Assistant Core 2026.12.2 and a simulated Bluetooth client.

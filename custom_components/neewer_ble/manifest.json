@@ -16,10 +16,16 @@
       "local_name": "MS150B*"
     }
   ],
+  "categories": [
+    "lighting.bulbs_lamps"
+  ],
   "codeowners": [
     "@Konermann"
   ],
   "config_flow": true,
+  "connectivity": [
+    "bluetooth"
+  ],
   "dependencies": [
     "bluetooth_adapters"
   ],
@@ -27,5 +33,5 @@
   "integration_type": "device",
   "iot_class": "assumed_state",
   "issue_tracker": "https://github.com/Konermann/neewer-ble-homeassistant/issues",
-  "version": "0.4.0b5"
+  "version": "0.4.0"
 }
