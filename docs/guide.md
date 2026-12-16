@@ -29,7 +29,7 @@ For a new installation, [use Neewer BLE Lights Extended](https://github.com/Kone
 - **Move is missing.** After a restart, check that 0.4.1 is loaded and the entry is enabled. Choose **Add integration → Neewer BLE Lights Extended** (German **Integration hinzufügen → Neewer BLE Lights Extended → Übernehmen**). Only installations marked by this Extended release qualify. Other forks are unaffected.
 - **The light is offline or in conflict.** Check power and Bluetooth range. Close the Neewer app. Keep both packages and all entries in place, check the logs and restore the backup if needed. Avoid deleting and rediscovering the light.
 - **After moving.** Check custom names, presets, the Live Brightness card and a saved device action. Check reload actions for a hard-coded configuration entry ID, change templates such as `integration_entities('neewer_ble')` to `integration_entities('neewer_ble_extended')` and update any cards filtering by platform. The Marketplace update entity also changes.
-- **Rollback.** A failed move tries to return ownership to Legacy. Confirm that the original light works before removing any empty beta entry. After a successful move, use [Return to Legacy](../README.md#migration) while both packages are installed. Removing the disabled Legacy entry permanently removes that option.
+- **Rollback.** A failed move tries to return ownership to Legacy. Confirm that the original light works before removing any empty entry in the new integration. After a successful move, use [Return to Legacy](../README.md#migration) while both packages are installed. Removing the disabled Legacy entry permanently removes that option.
 
 ### Updating from a beta or an earlier release
 
