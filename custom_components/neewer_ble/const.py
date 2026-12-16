@@ -35,6 +35,7 @@ LIGHT_TYPE_OPTIONS = {
 
 CONF_PAUSED = "pause_bluetooth"
 CONF_IDLE_SECONDS = "idle_disconnect_seconds"
+CONF_RESTART_FX = "restart_effect_on_adjustment"
 CONF_RESTORE = "restore_settings"
 
 # Connection retry settings

@@ -1,20 +1,27 @@
 {
   "domain": "neewer_ble",
   "name": "Neewer BLE Lights Extended",
-  "codeowners": ["@Konermann"],
-  "config_flow": true,
-  "dependencies": ["bluetooth_adapters"],
-  "documentation": "https://github.com/Konermann/neewer-ble-homeassistant",
-  "integration_type": "device",
-  "iot_class": "local_polling",
-  "issue_tracker": "https://github.com/Konermann/neewer-ble-homeassistant/issues",
-  "version": "0.4.0b1",
   "bluetooth": [
     {
       "local_name": "NEEWER*"
     },
     {
       "local_name": "NW-*"
+    },
+    {
+      "local_name": "MS150B*"
     }
-  ]
+  ],
+  "codeowners": [
+    "@Konermann"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "bluetooth_adapters"
+  ],
+  "documentation": "https://github.com/Konermann/neewer-ble-homeassistant",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/Konermann/neewer-ble-homeassistant/issues",
+  "version": "0.4.0b2"
 }

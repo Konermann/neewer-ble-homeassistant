@@ -15,7 +15,7 @@ from bleak.backends.device import BLEDevice
 
 from .connection import NeewerBLEConnection
 from .const import CMD_GET_CHANNEL_STATUS, CMD_GET_POWER_STATUS
-from .effects import effect_id_for_name, effect_name_for_id, effect_names_for_light_type
+from .effects import EFFECT_OFF, effect_id_for_name, effect_name_for_id, model_effects
 from .models import ModelInfo, detect_model, normalize_model_info
 from .performance import (
     poll_backoff_seconds,
@@ -63,6 +63,7 @@ class NeewerLightDevice:
         resolve: Callable[[], BLEDevice | None] | None = None,
         paused: bool = False,
         idle_seconds: int = 0,
+        restart_fx: bool = False,
     ) -> None:
         """Initialize the Neewer light device."""
         self._connection = NeewerBLEConnection(
@@ -89,6 +90,7 @@ class NeewerLightDevice:
         self._revision = 0
         self._coalesced = 0
         self._pending: _Request | None = None
+        self.restart_fx = restart_fx
         self._closed = False
         self._paused = paused
         self._idle_seconds = idle_seconds
@@ -147,7 +149,7 @@ class NeewerLightDevice:
     @property
     def supports_effect_tuning(self) -> bool:
         """Return true if FX speed/strength parameters can be sent."""
-        return bool(self.effect_list) and self.light_type in (1, 2)
+        return bool(self.effect_list) and self.model_info.fx_type in (1, 2)
 
     @property
     def color_temp_range(self) -> tuple[int, int]:
@@ -207,10 +209,9 @@ class NeewerLightDevice:
     @property
     def effect_list(self) -> list[str]:
         """Return supported FX effects for this device."""
-        if self.is_cct_only:
-            return []
-
-        return effect_names_for_light_type(self.light_type)
+        return model_effects(
+            self.model_info.fx_type, self.supports_rgb, self.is_cct_only
+        )
 
     @property
     def is_connected(self) -> bool:
@@ -455,6 +456,8 @@ class NeewerLightDevice:
         # Decide whether to send wake *after* all preceding power changes.
         state = replace(self._state, **changes)
         self._normalize(state)
+        if state.effect == EFFECT_OFF:
+            state.effect = None
         if kind in ("cct", "temperature", "hs"):
             state.color_mode = "hs" if kind == "hs" else "cct"
             state.effect = None
@@ -499,7 +502,7 @@ class NeewerLightDevice:
             return [p.build_cct_command(0, state.color_temp, state.green_magenta)]
 
         if state.effect:
-            effect_id = effect_id_for_name(self.light_type, state.effect)
+            effect_id = effect_id_for_name(self.model_info.fx_type, state.effect)
             assert effect_id is not None
             commands = p.build_effect_commands(
                 effect_id,
@@ -510,6 +513,12 @@ class NeewerLightDevice:
                 state.green_magenta,
                 state.effect_speed,
                 state.effect_strength,
+                restart=(
+                    self.restart_fx
+                    or self.effect != state.effect
+                    or self.is_on is not True
+                    or not self.is_connected
+                ),
             )
             if self.uses_infinity_protocol:
                 return commands
@@ -738,7 +747,7 @@ class NeewerLightDevice:
         state = replace(self._state, **values)
         if self.supports_rgb and data.get("color_mode") == "hs":
             state.color_mode = "hs"
-        if data.get("effect") in self.effect_list:
+        if data.get("effect") in self.effect_list and data["effect"] != EFFECT_OFF:
             state.effect = data["effect"]
         self._normalize(state)
         self._state = state
@@ -875,7 +884,7 @@ class NeewerLightDevice:
         elif mode in ("cct", "hs"):
             changes.update(color_mode=mode if self.supports_rgb else "cct", effect=None)
         elif mode == "effect":
-            effect = effect_name_for_id(self.light_type, state["effect_id"])
+            effect = effect_name_for_id(self.model_info.fx_type, state["effect_id"])
             changes["effect"] = effect if effect in self.effect_list else None
         self._state = replace(self._state, **changes)
         self._normalize(self._state)

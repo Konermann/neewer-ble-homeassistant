@@ -32,6 +32,7 @@ from .const import (
     CONF_MODEL_OVERRIDE,
     CONF_PAUSED,
     CONF_POWER_OFF_WITH_BRIGHTNESS_ZERO,
+    CONF_RESTART_FX,
     CONF_RESTORE,
     CONF_SUPPORTS_RGB,
     DEFAULT_BRIGHTNESS,
@@ -318,6 +319,9 @@ class NeewerBLEOptionsFlow(config_entries.OptionsFlow):
                     vol.Optional(CONF_LIGHT_TYPE, default=model.light_type): vol.In(
                         LIGHT_TYPE_OPTIONS
                     ),
+                    vol.Optional(
+                        CONF_RESTART_FX, default=options.get(CONF_RESTART_FX, False)
+                    ): bool,
                     vol.Optional("reset_overrides", default=False): bool,
                 }
             ),

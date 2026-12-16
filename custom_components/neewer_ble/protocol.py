@@ -113,9 +113,11 @@ class NeewerProtocol:
         green_magenta: int = 0,
         speed: int = DEFAULT_SCENE_SPEED,
         strength: int = DEFAULT_SCENE_SPECIAL,
+        *,
+        restart: bool = True,
     ) -> list[list[int]]:
         """Build scene/FX command sequence."""
-        if self.light_type == 0:
+        if self._model_info.fx_type == 0:
             return [self._build_standard_effect_command(effect_id, brightness)]
 
         base_command = self._build_extended_effect_base_command(
@@ -129,7 +131,7 @@ class NeewerProtocol:
             strength,
         )
 
-        if self.light_type == 2:
+        if self._model_info.fx_type == 2:
             command = list(base_command)
             command[1] = INF_SCENE_PAYLOAD_CMD
             command[2] = len(command) - 3
@@ -145,6 +147,8 @@ class NeewerProtocol:
         )
         command.extend(base_command[4:])
 
+        if not restart:
+            return [add_checksum(command)]
         return [
             self.build_power_command(False),
             self.build_power_command(True),
@@ -276,7 +280,13 @@ class NeewerProtocol:
         elif effect_id == 16:
             payload = [15, bright_min, bright_max, temp, gm_protocol, speed]
         elif effect_id == 17:
-            payload = [16, brightness, special, speed, sparks]
+            payload = [
+                16,
+                brightness,
+                special if self._model_info.rgb else 0,
+                speed,
+                sparks,
+            ]
         elif effect_id == 18:
             payload = [17, brightness, special, speed]
         else:
@@ -362,6 +372,8 @@ class NeewerProtocol:
             )
         elif effect in (10, 17, 18) and len(data) >= 4:
             state.update(effect_strength=data[2], effect_speed=data[3])
+            if effect == 17 and len(data) >= 5 and not self._model_info.rgb:
+                state["effect_strength"] = data[4]
         elif effect == 12 and len(data) >= 7:
             state["effect_speed"] = data[6]
         elif effect == 13 and len(data) >= 5:

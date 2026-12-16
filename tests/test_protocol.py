@@ -50,6 +50,45 @@ class NeewerProtocolTest(unittest.TestCase):
         self.assertTrue(models.detect_model("NEEWER-GL1 Pro").cct_only)
         self.assertEqual(models.detect_model("NW-20220001").light_type, 1)
 
+    def test_advertised_profiles_and_discovery(self):
+        import fnmatch
+        import json
+
+        matchers = json.loads((COMPONENT_DIR / "manifest.json").read_text())[
+            "bluetooth"
+        ]
+        for advertised, name, protocol_type in [
+            ("NW-20250031&1234", "MS150C", 1),
+            ("NW-20200015&1234", "RGB1", 1),
+            ("NW-20220014&1234", "CB60B", 0),
+            ("NW-20220016&1234", "PL60C", 1),
+            ("NW-20240075&1234", "AP150C", 1),
+            ("NEEWER-RGB168", "RGB168", 2),
+            ("NEEWER-SNL-1320", "SNL-1320", 0),
+            ("MS150B-123456", "MS150B", 1),
+        ]:
+            with self.subTest(advertised):
+                self.assertTrue(models.is_neewer_device(advertised))
+                self.assertTrue(
+                    any(
+                        fnmatch.fnmatchcase(advertised, m["local_name"])
+                        for m in matchers
+                    )
+                )
+                detected = models.detect_model(advertised)
+                self.assertEqual(
+                    (detected.name, detected.light_type), (name, protocol_type)
+                )
+        for name in ("NEEWER-RGB169", "NW-202000151", "NW-999&RGB1"):
+            self.assertEqual(models.detect_model(name), models.UNKNOWN_MODEL)
+
+    def test_cb60b_uses_independent_scene_and_white_formats(self):
+        p = protocol.NeewerProtocol(models.detect_model("NW-20220014"), list)
+        self.assertEqual(p.build_cct_command(60, 2700)[:-1], [0x78, 0x87, 2, 60, 27])
+        scene = p.build_effect_commands(17, 60, 2700, 0, 0, strength=4)[0]
+        self.assertEqual(scene[:-1], [0x78, 0x8B, 5, 16, 60, 0, 5, 4])
+        self.assertEqual(p.parse_state_payload(scene)["effect_strength"], 4)
+
     def test_all_representable_temperatures(self):
         for model in models.SUPPORTED_MODELS.values():
             p = protocol.NeewerProtocol(model, lambda: [0] * 6)

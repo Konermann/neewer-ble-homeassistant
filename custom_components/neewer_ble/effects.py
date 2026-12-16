@@ -13,6 +13,8 @@ class EffectInfo:
     effect_id: int
 
 
+EFFECT_OFF = "off"
+
 INFINITY_EFFECTS: tuple[EffectInfo, ...] = (
     EffectInfo("Lightning", 1),
     EffectInfo("Paparazzi", 2),
@@ -53,6 +55,20 @@ def effects_for_light_type(light_type: int) -> tuple[EffectInfo, ...]:
         return STANDARD_EFFECTS
 
     return INFINITY_EFFECTS
+
+
+def model_effects(fx_type: int, rgb: bool, split_cct: bool) -> list[str]:
+    """Restrict white lights to effects that have a white-light payload."""
+    if split_cct or (not rgb and fx_type == 0):
+        return []
+    choices = effects_for_light_type(fx_type)
+    if not rgb:
+        # The short bi-color layout has a white-only Fireworks variant.
+        allowed = {1, 2, 3, 4, 5, 6, 8, 11, 13, 14, 16}
+        if fx_type == 2:
+            allowed.add(17)
+        choices = tuple(item for item in choices if item.effect_id in allowed)
+    return [EFFECT_OFF, *(item.name for item in choices)]
 
 
 def effect_names_for_light_type(light_type: int) -> list[str]:

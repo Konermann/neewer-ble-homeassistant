@@ -58,7 +58,8 @@
           "supports_rgb": "Supports RGB / HS color",
           "cct_only": "Use separate CCT brightness and temperature commands",
           "light_type": "Protocol type",
-          "reset_overrides": "Reset protocol, capabilities, temperature range and default Kelvin to model values"
+          "reset_overrides": "Reset protocol, capabilities, temperature range and default Kelvin to model values",
+          "restart_effect_on_adjustment": "Restart Infinity effects on every adjustment (compatibility mode)"
         }
       }
     },

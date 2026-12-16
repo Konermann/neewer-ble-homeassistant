@@ -20,6 +20,7 @@ from .const import (
     CONF_IDLE_SECONDS,
     CONF_PAUSED,
     CONF_POWER_OFF_WITH_BRIGHTNESS_ZERO,
+    CONF_RESTART_FX,
     DEFAULT_BRIGHTNESS,
     DOMAIN,
 )
@@ -102,6 +103,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ),
         resolve=resolve,
         paused=entry.options.get(CONF_PAUSED, False),
+        restart_fx=entry.options.get(CONF_RESTART_FX, False),
         idle_seconds=entry.options.get(CONF_IDLE_SECONDS, 0),
     )
     if info is not None:
@@ -136,6 +138,7 @@ async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
         default_color_temp_for_options(name, options),
         options.get(CONF_POWER_OFF_WITH_BRIGHTNESS_ZERO, False),
     )
+    device.restart_fx = options.get(CONF_RESTART_FX, False)
     await device.configure_connection(
         options.get(CONF_PAUSED, False), options.get(CONF_IDLE_SECONDS, 0)
     )

@@ -41,7 +41,9 @@ support for additional devices.
 | --- | --- |
 | Tested | **MS150B**, **CB100C** |
 | Reported working by contributors | TL97C RGB, GL1 Pro |
-| Expected to work | GL1C, MS60C, RGB660 / RGB660 PRO, RGB480 / RGB530, SL-80, SNL-660, GL1, CB300B, RGB1, TL60 RGB |
+| Reported working in other integrations or forks | CB60B, MS150C, PL60C, RGB1 |
+| Experimental | AP150C (intermittent response reported), RGB168, SNL-1320 |
+| Expected to work | GL1C, MS60C, RGB660 / RGB660 PRO, RGB480 / RGB530, SL-80, SNL-660, GL1, CB300B, TL60 RGB |
 
 Unknown Neewer BLE lights may still work with model/capability overrides.
 
@@ -101,7 +103,12 @@ After setup, the light appears as a normal Home Assistant light entity.
   green/magenta compensation.
 - Set RGB/HS color on supported lights.
 - Select FX effects from the light entity's effect control on supported lights.
-- Adjust FX speed and strength on supported lights.
+- Select **off** in the effects list to return to steady light. This keeps the light on.
+- Adjust FX speed and strength on supported lights. Infinity lamps start an effect
+  with a power cycle and adjust the same effect in place. If changes are ignored,
+  enable **Restart Infinity effects on every adjustment** in advanced settings.
+- RGB1 now uses Infinity commands. For older firmware requiring standard commands,
+  choose **Standard** under the protocol override.
 - Disconnect Home Assistant from the light so another Bluetooth app can connect.
 - Reconnect a stale BLE session.
 - Create a diagnostic dump from the device page.
@@ -243,6 +250,8 @@ The client tests and Core tests are skipped when Home Assistant is absent.
 
 The integration draws on the following projects.
 
+- [Darin Larimore and contributors](https://github.com/darinlarimore/neewer-ble-homeassistant/pulls) for CB60B, MS150C and RGB1 hardware reports and protocol details
+- [phtg’s fork](https://github.com/phtg/neewer-ble-homeassistant) for MS150B discovery and PL60C, AP150C, RGB168 and SNL-1320 profiles
 - [Yurij Mikhalevich’s integration](https://github.com/yurijmikhalevich/neewer-ble-homeassistant) for GL1 profiles and ideas for Kelvin handling, state updates and discovery
 - [NeewerLite](https://github.com/keefo/NeewerLite)
 - [NeewerLite-Python](https://github.com/taburineagle/NeewerLite-Python)

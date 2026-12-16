@@ -106,6 +106,37 @@ class DeviceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.client.frames[-1][1], 0x8B)
         self.assertEqual(self.d.effect, "Party")
 
+    async def test_infinity_tuning_and_steady_mode(self):
+        d, c = lamp("NEEWER-CB100C")
+        await d.set_rgb(250, 70, 80)
+        await d.set_effect("Lightning")
+        self.assertEqual([frame[1] for frame in c.frames[-3:]], [0x8D, 0x8D, 0x91])
+        c.frames.clear()
+        await d.set_brightness(44)
+        await d.set_effect_speed(3)
+        self.assertEqual([frame[1] for frame in c.frames], [0x91, 0x91])
+        d.restart_fx = True
+        await d.set_brightness(45)
+        self.assertEqual([frame[1] for frame in c.frames[-3:]], [0x8D, 0x8D, 0x91])
+        self.assertTrue(await d.set_effect("off"))
+        self.assertEqual(c.frames[-1][1], 0x8F)
+        self.assertIsNone(d.effect)
+        self.assertTrue(d.is_on)
+        await d.close()
+
+    async def test_white_effects(self):
+        for model in ("NEEWER-MS150B", "NW-20220014"):
+            d, client = lamp(model)
+            self.assertIn("Lightning", d.effect_list)
+            self.assertNotIn("HUE Loop", d.effect_list)
+            self.assertFalse(await d.set_effect("Party"))
+            self.assertFalse(client.frames)
+            if model == "NW-20220014":
+                self.assertEqual(len(d.effect_list), 13)  # 12 plus off
+                self.assertTrue(d.supports_effect_tuning)
+                self.assertFalse(d.supports_green_magenta)
+            await d.close()
+
     async def test_notify_sibling_and_stage_while_off(self):
         await self.d.turn_off()
         events = []
