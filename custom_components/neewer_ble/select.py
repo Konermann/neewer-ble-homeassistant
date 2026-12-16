@@ -15,7 +15,6 @@ from .const import (
     CONF_ADVERTISED_NAME,
     CONF_LIGHT_TYPE,
     CONF_MODEL_OVERRIDE,
-    DOMAIN,
     LIGHT_TYPE_OPTIONS,
     MODEL_AUTO,
 )
@@ -57,7 +56,7 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Neewer BLE select entities from a config entry."""
-    device: NeewerLightDevice = hass.data[DOMAIN][entry.entry_id]
+    device: NeewerLightDevice = entry.runtime_data
 
     async_add_entities(
         [

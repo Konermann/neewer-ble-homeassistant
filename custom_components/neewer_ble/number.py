@@ -19,7 +19,6 @@ from .const import (
     CONF_DEFAULT_BRIGHTNESS,
     CONF_DEFAULT_COLOR_TEMP,
     DEFAULT_BRIGHTNESS,
-    DOMAIN,
 )
 from .device import NeewerLightDevice
 from .entity import NeewerEntityMixin
@@ -163,7 +162,7 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Neewer BLE number entities from a config entry."""
-    device: NeewerLightDevice = hass.data[DOMAIN][entry.entry_id]
+    device: NeewerLightDevice = entry.runtime_data
     runtime_descriptions = [CCT_NUMBER_DESCRIPTIONS[0]]
     if device.supports_green_magenta:
         runtime_descriptions.append(CCT_NUMBER_DESCRIPTIONS[1])

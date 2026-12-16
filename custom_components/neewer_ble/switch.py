@@ -18,7 +18,6 @@ from .const import (
     CONF_PAUSED,
     CONF_POWER_OFF_WITH_BRIGHTNESS_ZERO,
     CONF_SUPPORTS_RGB,
-    DOMAIN,
 )
 from .device import NeewerLightDevice
 from .entity import NeewerEntityMixin
@@ -81,7 +80,7 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Neewer BLE switches from a config entry."""
-    device: NeewerLightDevice = hass.data[DOMAIN][entry.entry_id]
+    device: NeewerLightDevice = entry.runtime_data
 
     async_add_entities(
         [NeewerConnectionSwitch(device, entry)]

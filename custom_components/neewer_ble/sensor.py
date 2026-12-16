@@ -4,24 +4,19 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import timedelta
 
-from homeassistant.components.bluetooth import async_last_service_info
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
 from .device import NeewerLightDevice
 from .entity import NeewerEntityMixin
-
-SCAN_INTERVAL = timedelta(seconds=10)
 
 
 @dataclass(frozen=True)
@@ -89,7 +84,7 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Neewer BLE sensors from a config entry."""
-    device: NeewerLightDevice = hass.data[DOMAIN][entry.entry_id]
+    device: NeewerLightDevice = entry.runtime_data
 
     async_add_entities(
         [
@@ -130,6 +125,7 @@ class NeewerConnectionStatusSensor(NeewerEntityMixin, SensorEntity):
             "last_operation": self._device.last_connection_operation,
             "last_error": self._device.last_connection_error,
             "last_timing": self._device.last_connection_timing,
+            **self._device.connection_health,
             "adaptive": self._device.adaptive_performance,
         }
 
@@ -164,7 +160,7 @@ class NeewerSignalStrengthSensor(NeewerEntityMixin, SensorEntity):
 
     _attr_has_entity_name = True
     _attr_name = "Signal Strength"
-    _attr_should_poll = True
+    _attr_should_poll = False
     _attr_device_class = SensorDeviceClass.SIGNAL_STRENGTH
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_native_unit_of_measurement = "dBm"
@@ -178,16 +174,3 @@ class NeewerSignalStrengthSensor(NeewerEntityMixin, SensorEntity):
     def native_value(self) -> int | None:
         """Return the latest known RSSI value."""
         return self._device.rssi
-
-    async def async_update(self) -> None:
-        """Refresh the cached BLE RSSI from Home Assistant."""
-        info = async_last_service_info(
-            self.hass, self._device.address.upper(), connectable=True
-        )
-        if info is not None:
-            self._device.update_ble_device(info.device, info.rssi)
-
-    @callback
-    def _handle_device_update(self) -> None:
-        """Handle updated device state."""
-        self.async_schedule_update_ha_state(True)

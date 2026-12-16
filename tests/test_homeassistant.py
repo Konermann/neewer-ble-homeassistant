@@ -15,7 +15,7 @@ from homeassistant.exceptions import ConfigEntryNotReady
 from test_device import Client
 
 from custom_components import neewer_ble as integration
-from custom_components.neewer_ble import config_flow, connection, diagnostics, sensor
+from custom_components.neewer_ble import config_flow, connection, diagnostics
 from custom_components.neewer_ble.const import DOMAIN
 
 ADDRESS = "AA:BB:CC:DD:EE:FF"
@@ -35,7 +35,7 @@ class HomeAssistantTest(unittest.IsolatedAsyncioTestCase):
         self.info = SimpleNamespace(
             device=self.ble, name=self.ble.name, address=ADDRESS, rssi=-61
         )
-        for module in (integration, config_flow, sensor):
+        for module in (integration, config_flow):
             self.enterContext(
                 patch.object(module, "async_last_service_info", return_value=self.info)
             )
@@ -44,6 +44,14 @@ class HomeAssistantTest(unittest.IsolatedAsyncioTestCase):
                 integration, "async_ble_device_from_address", return_value=self.ble
             )
         )
+        self.listen = self.enterContext(
+            patch.object(integration, "async_register_callback")
+        )
+        self.lost = self.enterContext(
+            patch.object(integration, "async_track_unavailable")
+        )
+        self.listen.return_value.return_value = None
+        self.lost.return_value.return_value = None
         self.client = Client()
         self.connect = self.enterContext(
             patch.object(connection, "establish_connection", return_value=self.client)
@@ -68,6 +76,20 @@ class HomeAssistantTest(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.hass.async_stop(force=True)
 
+    async def test_passive_availability_and_unsubscribe(self):
+        await self.hass.config_entries.async_add(self.entry)
+        lamp = self.entry.runtime_data
+        light = self.hass.states.async_entity_ids("light")[0]
+        self.lost.call_args.args[1](self.info)
+        self.assertEqual(self.hass.states.get(light).state, "unavailable")
+        self.listen.call_args.args[1](self.info, None)
+        self.assertNotEqual(self.hass.states.get(light).state, "unavailable")
+        self.connect.assert_not_awaited()
+        self.assertTrue(lamp.available)
+        await self.hass.config_entries.async_unload(self.entry.entry_id)
+        self.lost.return_value.assert_called_once()
+        self.listen.return_value.assert_called_once()
+
     async def test_unavailable_setup(self):
         self.resolve.return_value = None
         with self.assertRaises(ConfigEntryNotReady):
@@ -91,7 +113,7 @@ class HomeAssistantTest(unittest.IsolatedAsyncioTestCase):
     async def test_advanced_options_and_model_reload(self):
         hass = self.hass
         await hass.config_entries.async_add(self.entry)
-        original = hass.data[DOMAIN][self.entry.entry_id]
+        original = self.entry.runtime_data
         flow = await hass.config_entries.options.async_init(self.entry.entry_id)
         configure = hass.config_entries.options.async_configure
         advanced = await configure(flow["flow_id"], user_input={"advanced": True})
@@ -106,7 +128,7 @@ class HomeAssistantTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result["type"], "create_entry")
         await hass.async_block_till_done()
-        lamp = hass.data[DOMAIN][self.entry.entry_id]
+        lamp = self.entry.runtime_data
         self.assertIsNot(lamp, original)
         self.assertFalse(lamp.supports_rgb)
         self.assertEqual(lamp.color_temp_range, (2900, 7000))
@@ -121,7 +143,7 @@ class HomeAssistantTest(unittest.IsolatedAsyncioTestCase):
         self.connect.assert_not_awaited()
         self.assertEqual(self.entry.data["advertised_name"], "NEEWER-TL97C")
         self.assertEqual(self.entry.data["name"], "Studio Key")
-        lamp = hass.data[DOMAIN][self.entry.entry_id]
+        lamp = self.entry.runtime_data
         self.assertTrue(lamp.paused)
         self.assertEqual(lamp.model_name, "TL97C RGB")
         lights = hass.states.async_entity_ids("light")
@@ -135,7 +157,7 @@ class HomeAssistantTest(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(result["type"], "create_entry")
             await hass.async_block_till_done()
-        self.assertIs(lamp, hass.data[DOMAIN][self.entry.entry_id])
+        self.assertIs(lamp, self.entry.runtime_data)
         self.assertTrue(lamp.is_connected)
         await hass.services.async_call(
             "light",
@@ -195,7 +217,7 @@ class HomeAssistantTest(unittest.IsolatedAsyncioTestCase):
         await hass.async_block_till_done()
         self.assertTrue(await hass.config_entries.async_reload(self.entry.entry_id))
         await hass.async_block_till_done()
-        restored = hass.data[DOMAIN][self.entry.entry_id]
+        restored = self.entry.runtime_data
         self.assertEqual(restored.color_temp_kelvin, 5600)
         self.assertIsNone(restored.is_on)
         self.assertEqual(hass.states.async_entity_ids("light"), lights)

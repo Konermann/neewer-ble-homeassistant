@@ -60,6 +60,57 @@ class DeviceTest(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.d.close()
 
+    async def test_retry_rebuilds_wake_for_stale_session(self):
+        d, old = lamp(resolve=lambda: self.d._connection.ble_device)
+        await d.turn_on(50)
+        old.failure = len(old.frames)
+        new = Client()
+        with (
+            patch.object(connection, "establish_connection", return_value=new) as retry,
+            self.assertLogs(connection.__name__),
+        ):
+            self.assertTrue(await d.set_brightness(72))
+            retry.assert_awaited_once()
+        self.assertEqual([frame[1] for frame in new.frames], [0x81, 0x87])
+        self.assertEqual(d.brightness, 72)
+        self.assertEqual(d.connection_health["stale_retries"], 1)
+        await d.close()
+
+    async def test_never_retry_partial_or_fx_commands(self):
+        for fx in (False, True):
+            d, client = lamp(resolve=lambda: self.d._connection.ble_device)
+            client.failure = 0 if fx else 1
+            with (
+                patch.object(connection, "establish_connection") as retry,
+                self.assertLogs(connection.__name__),
+            ):
+                self.assertFalse(await (d.set_effect("Party") if fx else d.turn_on(50)))
+                retry.assert_not_awaited()
+            self.assertIsNone(d.is_on)
+            await d.close()
+
+    async def test_connection_deadline(self):
+        async def block(*args, **kwargs):
+            await asyncio.Event().wait()
+
+        await self.d.disconnect()
+        with (
+            patch.object(connection, "CONNECT_TIMEOUT", 0.02),
+            patch.object(connection, "establish_connection", side_effect=block),
+        ):
+            self.assertFalse(await asyncio.wait_for(self.d.connect(), 0.4))
+            self.assertEqual(self.d.last_connection_error, "timeout")
+
+    async def test_availability_while_idle(self):
+        self.d.set_presence(False)
+        self.assertTrue(self.d.available)
+        await self.d.disconnect()
+        self.assertTrue(self.d.available)
+        self.d._cancel_grace()
+        self.assertFalse(self.d.available)
+        self.d.set_presence(True)
+        self.assertTrue(self.d.available)
+
     async def test_preserve_state_and_error_on_failed_write(self):
         await self.light.async_turn_on(brightness=255)
         self.client.failure = len(self.client.frames)

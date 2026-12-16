@@ -49,7 +49,7 @@ Unknown Neewer BLE lights may still work with model/capability overrides.
 
 ## Requirements
 
-- Home Assistant 2024.1.0 or newer
+- Home Assistant 2024.5.0 or newer
 - A Bluetooth adapter on the Home Assistant host, or an ESPHome Bluetooth Proxy
 - A Neewer light with Bluetooth control enabled
 
@@ -110,6 +110,12 @@ After setup, the light appears as a normal Home Assistant light entity.
 - RGB1 now uses Infinity commands. For older firmware requiring standard commands,
   choose **Standard** under the protocol override.
 - Disconnect Home Assistant from the light so another Bluetooth app can connect.
+- An ordinary command on a stale session gets one reconnect attempt if no frame
+  was submitted. An effect or partially sent sequence is never replayed.
+- Bluetooth advertisements and live connections determine availability. After
+  intentional disconnects, a 30-second grace period lets advertising resume.
+- Connection Status includes reconnects, write timing, retries and the percentage
+  of failed write attempts since setup, including attempts recovered by a retry.
 - Reconnect a stale BLE session.
 - Create a diagnostic dump from the device page.
 - Run a BLE benchmark and let the integration adapt polling/command timing.

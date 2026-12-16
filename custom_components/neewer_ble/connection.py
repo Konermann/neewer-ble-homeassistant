@@ -26,6 +26,9 @@ from .performance import (
 
 _LOGGER = logging.getLogger(__name__)
 
+CONNECT_TIMEOUT = 20.0
+GATT_TIMEOUT = 5.0
+
 
 class NeewerBLEConnection:
     """Owns one persistent BLE connection to a Neewer light."""
@@ -60,6 +63,8 @@ class NeewerBLEConnection:
         self._last_effective_command_delay = 0.0
         self._write_successes = 0
         self._write_failures = 0
+        self._connections = 0
+        self._retries = 0
 
     @property
     def address(self) -> str:
@@ -161,6 +166,29 @@ class NeewerBLEConnection:
         if self.rssi != old_rssi:
             self.notify_update_callbacks()
 
+    def _current_device(self) -> BLEDevice:
+        """Let the retry connector switch proxies between attempts."""
+        return (self._resolve and self._resolve()) or self._ble_device
+
+    @property
+    def health(self) -> dict:
+        attempts = self._write_successes + self._write_failures
+        return {
+            "reconnects": max(0, self._connections - 1),
+            "stale_retries": self._retries,
+            "write_failure_percent": round(100 * self._write_failures / attempts, 1)
+            if attempts
+            else None,
+            "last_write_ms": self._timing_stats.get("write", {}).get("last_ms"),
+        }
+
+    def retry_stale_write(self) -> bool:
+        """HA can re-resolve a stale connection only before the first frame."""
+        if self._resolve is None or self.sent_count or self.is_connected:
+            return False
+        self._retries += 1
+        return True
+
     async def connect(self) -> bool:
         """Connect to the device using bleak-retry-connector."""
         if self.is_connected:
@@ -191,18 +219,23 @@ class NeewerBLEConnection:
                             "No connectable Bluetooth adapter can see the light"
                         )
                     self._ble_device = device
-                self._client = await establish_connection(
-                    BleakClientWithServiceCache,
-                    self._ble_device,
-                    self._name,
-                    self._handle_disconnect,
-                    max_attempts=MAX_CONNECTION_RETRIES,
-                )
+                async with asyncio.timeout(CONNECT_TIMEOUT):
+                    self._client = await establish_connection(
+                        BleakClientWithServiceCache,
+                        self._ble_device,
+                        self._name,
+                        self._handle_disconnect,
+                        max_attempts=MAX_CONNECTION_RETRIES,
+                        ble_device_callback=self._current_device,
+                    )
+                self._connections += 1
                 self._generation += 1
                 _LOGGER.info("Connected to %s", self._name)
                 self._record_timing("connect", _elapsed_ms(started_at), queue_wait_ms)
                 self.notify_update_callbacks()
                 return True
+            except TimeoutError:
+                self._last_error = "timeout"
             except BleakError as err:
                 _LOGGER.error("Failed to connect to %s: %s", self._name, err)
                 self._last_error = str(err)
@@ -263,9 +296,12 @@ class NeewerBLEConnection:
                         or not client.is_connected
                     ):
                         raise BleakError("Connection lost during command sequence")
-                    await client.write_gatt_char(
-                        NEEWER_WRITE_CHARACTERISTIC_UUID, bytes(command), response=False
-                    )
+                    async with asyncio.timeout(GATT_TIMEOUT):
+                        await client.write_gatt_char(
+                            NEEWER_WRITE_CHARACTERISTIC_UUID,
+                            bytes(command),
+                            response=False,
+                        )
                     self.sent_count += 1
                     if index == 0:
                         self.first_write_ms = _elapsed_ms(queued_at)
@@ -281,7 +317,7 @@ class NeewerBLEConnection:
                 return True
             except (BleakError, OSError, EOFError, RuntimeError) as err:
                 _LOGGER.error("Failed to send command: %s", err)
-                self._last_error = str(err)
+                self._last_error = str(err) or type(err).__name__
                 self._record_timing("write", _elapsed_ms(started_at), queue_wait_ms)
                 self._record_write_result(False, len(commands))
                 return False
@@ -320,13 +356,18 @@ class NeewerBLEConnection:
 
             subscribed = False
             try:
-                await client.start_notify(NEEWER_NOTIFY_CHARACTERISTIC_UUID, receive)
-                subscribed = True
-                if not reply.done():
-                    await client.write_gatt_char(
-                        NEEWER_WRITE_CHARACTERISTIC_UUID, bytes(command), response=False
+                async with asyncio.timeout(timeout):
+                    await client.start_notify(
+                        NEEWER_NOTIFY_CHARACTERISTIC_UUID, receive
                     )
-                return await asyncio.wait_for(reply, timeout)
+                    subscribed = True
+                    if not reply.done():
+                        await client.write_gatt_char(
+                            NEEWER_WRITE_CHARACTERISTIC_UUID,
+                            bytes(command),
+                            response=False,
+                        )
+                    return await reply
             except TimeoutError:
                 self._last_error = "timeout"
                 return None
@@ -338,7 +379,8 @@ class NeewerBLEConnection:
                 reply.cancel()
                 if subscribed and client.is_connected:
                     try:
-                        await client.stop_notify(NEEWER_NOTIFY_CHARACTERISTIC_UUID)
+                        async with asyncio.timeout(timeout):
+                            await client.stop_notify(NEEWER_NOTIFY_CHARACTERISTIC_UUID)
                     except (BleakError, OSError, EOFError, RuntimeError) as err:
                         _LOGGER.debug("Could not stop status notifications: %s", err)
                 self._record_timing(
@@ -412,6 +454,7 @@ class NeewerBLEConnection:
         """Return diagnostic details for the BLE connection."""
         return {
             "connected": self.is_connected,
+            **self.health,
             "rssi": self.rssi,
             "last_operation": self._last_operation,
             "last_opcodes": self._last_opcodes,

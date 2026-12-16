@@ -5,12 +5,15 @@ from __future__ import annotations
 import logging
 
 from homeassistant.components.bluetooth import (
+    BluetoothScanningMode,
     async_ble_device_from_address,
     async_last_service_info,
+    async_register_callback,
+    async_track_unavailable,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import entity_registry as er
 
@@ -22,7 +25,6 @@ from .const import (
     CONF_POWER_OFF_WITH_BRIGHTNESS_ZERO,
     CONF_RESTART_FX,
     DEFAULT_BRIGHTNESS,
-    DOMAIN,
 )
 from .device import NeewerLightDevice
 from .models import (
@@ -109,25 +111,50 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if info is not None:
         device.update_ble_device(ble_device, info.rssi)
 
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = device
+    entry.runtime_data = device
+
+    @callback
+    def on_advertisement(service_info, _change):
+        device.update_ble_device(service_info.device, service_info.rssi)
+        device.set_presence(True)
+
+    @callback
+    def on_unavailable(_info):
+        device.set_presence(False)
+
+    entry.async_on_unload(
+        async_register_callback(
+            hass,
+            on_advertisement,
+            {"address": address, "connectable": True},
+            BluetoothScanningMode.PASSIVE,
+        )
+    )
+    entry.async_on_unload(
+        async_track_unavailable(hass, on_unavailable, address, connectable=True)
+    )
     # Restore any fallback settings before scheduling the authoritative lamp read.
     try:
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     except BaseException:
-        hass.data[DOMAIN].pop(entry.entry_id, None)
         await device.close()
         raise
 
     if not device.paused:
         initial_connect = hass.async_create_task(device.connect())
-        entry.async_on_unload(initial_connect.cancel)
+
+        @callback
+        def cancel_connect() -> None:
+            initial_connect.cancel()
+
+        entry.async_on_unload(cancel_connect)
     entry.async_on_unload(entry.add_update_listener(async_update_options))
     return True
 
 
 async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Only changed capabilities require rebuilding the entities."""
-    device = hass.data[DOMAIN][entry.entry_id]
+    device = entry.runtime_data
     name = entry.data[CONF_ADVERTISED_NAME]
     options = entry.options
     if device.model_info != model_from_options(name, options):
@@ -153,7 +180,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     if unload_ok:
         # Disconnect and clean up
-        device: NeewerLightDevice = hass.data[DOMAIN].pop(entry.entry_id)
+        device: NeewerLightDevice = entry.runtime_data
         await device.close()
 
     return unload_ok

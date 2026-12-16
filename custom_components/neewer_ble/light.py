@@ -20,7 +20,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
 
-from .const import CONF_RESTORE, DOMAIN
+from .const import CONF_RESTORE
 from .device import NeewerLightDevice
 from .entity import NeewerEntityMixin
 
@@ -35,7 +35,7 @@ async def async_setup_entry(
     """Set up Neewer BLE light from a config entry."""
     _LOGGER.debug("Setting up light entity for entry: %s", entry.entry_id)
 
-    device: NeewerLightDevice = hass.data[DOMAIN][entry.entry_id]
+    device: NeewerLightDevice = entry.runtime_data
 
     _LOGGER.debug(
         "Creating light entity - Name: %s, Model: %s, RGB: %s, Infinity: %s",
@@ -84,6 +84,11 @@ class NeewerBLELight(NeewerEntityMixin, LightEntity, RestoreEntity):
     @property
     def extra_restore_state_data(self) -> RestoredExtraData:
         return RestoredExtraData(self._device.saved_settings())
+
+    @property
+    def available(self) -> bool:
+        """Keep idle, reachable lamps available to automations."""
+        return self._device.available
 
     @property
     def is_on(self) -> bool | None:

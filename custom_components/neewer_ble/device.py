@@ -92,6 +92,8 @@ class NeewerLightDevice:
         self._pending: _Request | None = None
         self.restart_fx = restart_fx
         self._closed = False
+        self._heard = True
+        self._grace: asyncio.TimerHandle | None = None
         self._paused = paused
         self._idle_seconds = idle_seconds
         self._idle_handle: asyncio.TimerHandle | None = None
@@ -259,6 +261,38 @@ class NeewerLightDevice:
         """Update the cached BLE device details from Home Assistant."""
         self._connection.update_ble_device(ble_device, rssi)
 
+    @property
+    def available(self) -> bool:
+        return self.is_connected or self._heard or self._grace is not None
+
+    @property
+    def connection_health(self) -> dict:
+        return self._connection.health
+
+    def set_presence(self, heard: bool) -> None:
+        """Connected peripherals may stop advertising until the slot is released."""
+        before = self.available
+        self._heard = heard
+        if heard:
+            self._cancel_grace()
+        if self.available != before:
+            self.notify_update_callbacks()
+
+    def _cancel_grace(self) -> None:
+        if self._grace is not None:
+            self._grace.cancel()
+            self._grace = None
+
+    def _expire_grace(self) -> None:
+        self._grace = None
+        self.notify_update_callbacks()
+
+    async def _release_connection(self) -> None:
+        if self.is_connected and not self._closed:
+            self._cancel_grace()
+            self._grace = asyncio.get_running_loop().call_later(30, self._expire_grace)
+        await self._connection.disconnect()
+
     def _interrupt(self) -> int:
         """End the current group of slider updates and preempt optional reads."""
         self._pending = None
@@ -286,7 +320,7 @@ class NeewerLightDevice:
     async def _disconnect_if_idle(self, revision: int) -> None:
         async with self._actions:
             if revision == self._revision and not self._closed:
-                await self._connection.disconnect()
+                await self._release_connection()
 
     @property
     def paused(self) -> bool:
@@ -330,11 +364,12 @@ class NeewerLightDevice:
         self._interrupt()
         async with self._actions:
             self._cancel_idle()
-            await self._connection.disconnect()
+            await self._release_connection()
 
     async def close(self) -> None:
         """Prevent queued work from reopening a device during unload."""
         self._closed = True
+        self._cancel_grace()
         await self.disconnect()
         if self._idle_task is not None:
             await self._idle_task
@@ -474,9 +509,24 @@ class NeewerLightDevice:
         if not local_only:
             if not await self._prepare_mac():
                 return False
+            warm = self.is_connected
+            revision = self._revision
             commands = self._commands(kind, state)
             try:
                 success = await self._connection.write_commands(commands, queued_at)
+                if (
+                    not success
+                    and warm
+                    and not state.effect
+                    and not self._closed
+                    and not self._paused
+                    and revision == self._revision
+                    and self._connection.retry_stale_write()
+                ):
+                    # Rebuild after disconnect so a fresh session gets a wake packet.
+                    success = await self._connection.write_commands(
+                        self._commands(kind, state), queued_at
+                    )
             except asyncio.CancelledError:
                 self._state.is_on = None
                 self.notify_update_callbacks()
