@@ -1,5 +1,5 @@
 {
-  "name": "Neewer BLE Lights Extended",
+  "name": "Neewer BLE Lights Extended (Legacy)",
   "render_readme": true,
   "homeassistant": "2024.5.0"
 }

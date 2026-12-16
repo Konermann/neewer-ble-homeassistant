@@ -21,6 +21,7 @@ from homeassistant.const import CONF_ADDRESS, CONF_NAME
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers.translation import async_get_translations
 
+from .bridge import other_owns
 from .const import (
     CONF_ADVERTISED_NAME,
     CONF_CCT_MAX_KELVIN,
@@ -77,7 +78,9 @@ class NeewerBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Handle the bluetooth discovery step."""
         _LOGGER.debug("Bluetooth discovery: %s", discovery_info)
 
-        await self.async_set_unique_id(discovery_info.address)
+        if other_owns(self.hass, discovery_info.address):
+            return self.async_abort(reason="other_owner")
+        await self.async_set_unique_id(discovery_info.address.upper())
         self._abort_if_unique_id_configured()
 
         self._discovery_info = discovery_info
@@ -98,6 +101,8 @@ class NeewerBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> FlowResult:
         """Confirm discovery of a Neewer device."""
         if user_input is not None:
+            if other_owns(self.hass, self._discovery_info.address):
+                return self.async_abort(reason="other_owner")
             advertised_name = self._discovery_info.name or ""
             name = friendly_name(advertised_name)
             return self.async_create_entry(
@@ -135,7 +140,9 @@ class NeewerBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if address in self._discovered_devices:
                 advertised_name = self._discovered_devices[address]
                 name = friendly_name(advertised_name)
-                await self.async_set_unique_id(address)
+                if other_owns(self.hass, address):
+                    return self.async_abort(reason="other_owner")
+                await self.async_set_unique_id(address.upper())
                 self._abort_if_unique_id_configured()
 
                 return self.async_create_entry(
@@ -153,7 +160,7 @@ class NeewerBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._discovered_devices = {
             info.address: info.name
             for info in async_discovered_service_info(self.hass, connectable=True)
-            if is_neewer_device(info.name)
+            if is_neewer_device(info.name) and not other_owns(self.hass, info.address)
         }
 
         # Build the selection schema - always include manual option
@@ -195,7 +202,9 @@ class NeewerBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if not re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}", address):
                 errors["base"] = "invalid_address"
             else:
-                await self.async_set_unique_id(address)
+                if other_owns(self.hass, address):
+                    return self.async_abort(reason="other_owner")
+                await self.async_set_unique_id(address.upper())
                 self._abort_if_unique_id_configured()
 
                 info = async_last_service_info(self.hass, address, connectable=True)

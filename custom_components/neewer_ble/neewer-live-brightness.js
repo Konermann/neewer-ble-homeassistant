@@ -4,9 +4,9 @@ const interval = 100;
 
 class NeewerLiveBrightness extends HTMLElement {
   static getStubConfig(hass) {
-    const lamp = Object.keys(hass.states).find(
-      (id) => id.startsWith("light.") && hass.entities?.[id]?.platform === "neewer_ble"
-    );
+    const lights = Object.keys(hass.states).filter((id) => id.startsWith("light."));
+    const first = (domain) => lights.find((id) => hass.entities?.[id]?.platform === domain);
+    const lamp = first("neewer_ble_extended") || first("neewer_ble");
     return { entity: lamp || "light.neewer" };
   }
 

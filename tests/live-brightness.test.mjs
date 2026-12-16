@@ -104,3 +104,13 @@ test("release does not duplicate a completed write and errors remain visible", a
   await sleep(0);
   assert.match(card.shadowRoot.querySelector("[role=alert]").textContent, /Helligkeit/);
 });
+
+test("the card prefers migrated lights and keeps explicit legacy targets", () => {
+  const api = {
+    entities: { "light.old": { platform: "neewer_ble" }, "light.new": { platform: "neewer_ble_extended" } },
+    states: { "light.old": {}, "light.new": {} },
+  };
+  assert.deepEqual(Card.getStubConfig(api), { entity: "light.new" });
+  delete api.states["light.new"];
+  assert.deepEqual(Card.getStubConfig(api), { entity: "light.old" });
+});

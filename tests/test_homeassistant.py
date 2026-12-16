@@ -90,6 +90,35 @@ class HomeAssistantTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(path.url_path, url)
             self.assertTrue(path.path.endswith(url))
             self.assertFalse(path.cache_headers)
+            await integration.async_setup(hass, {})
+            register.assert_called_once()
+
+    async def test_bridge_marker_and_cross_domain_guards(self):
+        hass = self.hass
+        await hass.config_entries.async_add(self.entry)
+        self.assertEqual(self.entry.data["neewer_extended_bridge"], 1)
+        await hass.config_entries.async_unload(self.entry.entry_id)
+        other = SimpleNamespace(source="user", unique_id=ADDRESS.lower(), data={})
+        entries = hass.config_entries.async_entries
+
+        def by_domain(domain=None, *args, **kwargs):
+            if domain == "neewer_ble_extended":
+                return [other]
+            return entries(domain, *args, **kwargs)
+
+        with patch.object(hass.config_entries, "async_entries", side_effect=by_domain):
+            flow = config_flow.NeewerBLEConfigFlow()
+            flow.hass = hass
+            for result in (
+                await flow.async_step_bluetooth(self.info),
+                await flow.async_step_manual({"address": ADDRESS}),
+            ):
+                self.assertEqual(result["reason"], "other_owner")
+            with self.assertRaises(integration.ConfigEntryError):
+                await integration.async_setup_entry(hass, self.entry)
+            other.data["neewer_migration"] = {"phase": "returned"}
+            self.assertTrue(await hass.config_entries.async_setup(self.entry.entry_id))
+        await hass.config_entries.async_unload(self.entry.entry_id)
 
     async def test_passive_availability_and_unsubscribe(self):
         await self.hass.config_entries.async_add(self.entry)

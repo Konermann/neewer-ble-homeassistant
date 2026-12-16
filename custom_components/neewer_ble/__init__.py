@@ -15,10 +15,11 @@ from homeassistant.components.bluetooth import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS, Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.typing import ConfigType
 
+from .bridge import BRIDGE, CARD, other_owns
 from .const import (
     CONF_ADVERTISED_NAME,
     CONF_DEFAULT_BRIGHTNESS,
@@ -71,8 +72,10 @@ PLATFORMS: list[Platform] = [
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Offer the live slider once per frontend, independently of lamp reloads."""
-    if "frontend" not in hass.config.components or not hasattr(
-        hass.http, "async_register_static_paths"
+    if (
+        CARD in hass.data
+        or "frontend" not in hass.config.components
+        or not hasattr(hass.http, "async_register_static_paths")
     ):
         return True
 
@@ -82,11 +85,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     path = Path(__file__).with_name("neewer-live-brightness.js")
     url = f"/{DOMAIN}/{path.name}"
     try:
+        hass.data[CARD] = DOMAIN
         await hass.http.async_register_static_paths(
             [StaticPathConfig(url, str(path), False)]
         )
         add_extra_js_url(hass, url)
     except (OSError, RuntimeError, ValueError):
+        hass.data.pop(CARD, None)
         _LOGGER.exception("Could not register the optional Neewer brightness card")
     return True
 
@@ -94,6 +99,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Neewer BLE Lights from a config entry."""
     address = entry.data[CONF_ADDRESS].upper()
+    if other_owns(hass, address):
+        raise ConfigEntryError(translation_domain=DOMAIN, translation_key="other_owner")
 
     def resolve():
         return async_ble_device_from_address(hass, address, connectable=True)
@@ -115,9 +122,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         or detect_model(stored_name) == UNKNOWN_MODEL
     ):
         name = live_name
-    if name != entry.data.get(CONF_ADVERTISED_NAME):
+    if name != entry.data.get(CONF_ADVERTISED_NAME) or entry.data.get(BRIDGE) != 1:
         hass.config_entries.async_update_entry(
-            entry, data={**entry.data, CONF_ADVERTISED_NAME: name}
+            entry, data={**entry.data, CONF_ADVERTISED_NAME: name, BRIDGE: 1}
         )
 
     device = NeewerLightDevice(

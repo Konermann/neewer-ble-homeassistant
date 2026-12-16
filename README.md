@@ -1,5 +1,7 @@
 # Neewer BLE Lights Extended for Home Assistant
 
+> **Existing installations** · 0.4.1 prepares your lights for [the new Extended integration](https://github.com/Konermann/neewer-ble-extended#migration). Update and restart before migrating. Keep this integration installed until you have tested the move.
+
 Control Neewer lights locally over Bluetooth or an ESPHome Bluetooth proxy.
 Tested on **CB100C** and **MS150B**. [See other models](docs/guide.md#supported-devices)
 
