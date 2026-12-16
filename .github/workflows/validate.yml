@@ -35,6 +35,15 @@ jobs:
           manifest = json.loads(Path("custom_components/neewer_ble/manifest.json").read_text())
           assert manifest["version"] == os.environ["GITHUB_REF_NAME"]
           PY
+  hacs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Validate the integration for the Marketplace catalog
+        uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa
+        with:
+          category: integration
+          comment: "false"
   hassfest:
     runs-on: ubuntu-latest
     timeout-minutes: 10
