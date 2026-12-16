@@ -38,7 +38,7 @@
     "step": {
       "init": {
         "title": "Neewer Light Options",
-        "description": "Defaults apply before the first settings are received. The light remembers the last nonzero level while loaded. [Move to the new integration](https://github.com/Konermann/neewer-ble-extended#migration)",
+        "description": "Defaults apply before the first settings are received. The light remembers the last nonzero level while loaded. [Move to the new integration]({migration_url})",
         "data": {
           "default_brightness": "Default Brightness (1-100%)",
           "default_color_temp": "Default Color Temperature (Kelvin)",

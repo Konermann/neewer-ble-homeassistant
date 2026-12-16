@@ -38,7 +38,7 @@
     "step": {
       "init": {
         "title": "Neewer-Leuchte konfigurieren",
-        "description": "Die Standardwerte gelten bis zur ersten Rückmeldung der Leuchte. Beim Ausschalten bleibt die letzte Helligkeit gespeichert. [Zur neuen Integration wechseln](https://github.com/Konermann/neewer-ble-extended#migration)",
+        "description": "Die Standardwerte gelten bis zur ersten Rückmeldung der Leuchte. Beim Ausschalten bleibt die letzte Helligkeit gespeichert. [Zur neuen Integration wechseln]({migration_url})",
         "data": {
           "default_brightness": "Standardhelligkeit (1–100 %)",
           "default_color_temp": "Standardfarbtemperatur (Kelvin)",

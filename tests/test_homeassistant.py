@@ -239,6 +239,10 @@ class HomeAssistantTest(unittest.IsolatedAsyncioTestCase):
         await hass.config_entries.async_add(self.entry)
         original = self.entry.runtime_data
         flow = await hass.config_entries.options.async_init(self.entry.entry_id)
+        self.assertIn(
+            "neewer-ble-extended#migration",
+            flow["description_placeholders"]["migration_url"],
+        )
         configure = hass.config_entries.options.async_configure
         advanced = await configure(flow["flow_id"], user_input={"advanced": True})
         self.assertEqual(advanced["step_id"], "advanced")
