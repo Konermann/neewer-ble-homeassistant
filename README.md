@@ -72,7 +72,7 @@ and [migration from HACS](https://contributors.home-assistant.io/marketplace/how
 ### Testing a beta or returning to stable
 
 Make a backup before testing. In Marketplace, open the repository menu and
-choose **Install another version**. Select `0.4.0b4` for this beta and restart.
+choose **Install another version**. Select `0.4.0b5` for this beta and restart.
 For ongoing beta updates, open **Settings → Devices & services → Marketplace**,
 select the Neewer repository device, enable its disabled **Pre-release** entity
 and turn on the switch. Custom repositories may take up to 48 hours to refresh.
