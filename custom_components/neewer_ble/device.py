@@ -11,13 +11,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
 
-from bleak import BleakScanner
 from bleak.backends.device import BLEDevice
 
 from .connection import NeewerBLEConnection
 from .const import CMD_GET_CHANNEL_STATUS, CMD_GET_POWER_STATUS
 from .effects import effect_id_for_name, effect_name_for_id, effect_names_for_light_type
-from .models import ModelInfo, detect_model, is_neewer_device, normalize_model_info
+from .models import ModelInfo, detect_model, normalize_model_info
 from .performance import (
     poll_backoff_seconds,
     query_timeout_for_failures,
@@ -80,7 +79,7 @@ class NeewerLightDevice:
 
         self._hw_mac_address: str | None = None
         self._default_brightness = default_brightness
-        self._default_color_temp = default_color_temp
+        self._default_color_temp = self._protocol.normalize_kelvin(default_color_temp)
         self._power_off_with_brightness_zero = power_off_with_brightness_zero
 
         self._state = _State(default_brightness, default_color_temp)
@@ -110,6 +109,10 @@ class NeewerLightDevice:
     def name(self) -> str:
         """Return the device name."""
         return self._name
+
+    @property
+    def model_info(self) -> ModelInfo:
+        return self._model_info
 
     @property
     def model_name(self) -> str:
@@ -481,7 +484,8 @@ class NeewerLightDevice:
                 self.notify_update_callbacks()
                 return False
         self._state = state
-        self._has_settings = True
+        if kind != "off":
+            self._has_settings = True
         self.notify_update_callbacks()
         return True
 
@@ -618,7 +622,7 @@ class NeewerLightDevice:
             if revision != self._revision or not self.is_connected:
                 return False
             if power_status is not None:
-                self._state.is_on = power_status
+                self._apply_power_status(power_status)
                 self._last_poll_success = True
                 self._record_poll_result(True)
                 _LOGGER.debug(
@@ -637,7 +641,12 @@ class NeewerLightDevice:
 
     async def async_sync_state_after_connect(self) -> bool:
         """Try once to sync power and color state after a new BLE connection."""
-        if self._poll_backoff_remaining() or self._pending is not None:
+        if (
+            self._poll_backoff_remaining()
+            or self._pending is not None
+            or self._closed
+            or self._paused
+        ):
             return False
         revision, generation = self._revision, self._connection.generation
 
@@ -662,12 +671,18 @@ class NeewerLightDevice:
         synced = False
 
         if power_status is not None:
-            self._state.is_on = power_status
+            self._apply_power_status(power_status)
             synced = True
 
         if channel_status is not None:
             parsed_state = channel_status.get("state")
             if parsed_state is not None:
+                if (
+                    self._power_off_with_brightness_zero
+                    and power_status
+                    and parsed_state.get("brightness", 0) > 0
+                ):
+                    self._state.is_on = True
                 self._apply_synced_state(parsed_state)
                 synced = True
 
@@ -681,16 +696,53 @@ class NeewerLightDevice:
         """Return true if the last poll was successful."""
         return self._last_poll_success
 
-    def set_defaults(self, brightness: int, color_temp_kelvin: int) -> None:
-        """Update default values."""
+    def set_defaults(
+        self, brightness: int, color_temp_kelvin: int, soft_off: bool = False
+    ) -> None:
+        """Apply defaults to unused settings without changing an active lamp."""
         self._default_brightness = brightness
-        self._default_color_temp = color_temp_kelvin
-        _LOGGER.debug(
-            "Updated defaults for %s: brightness=%d, color_temp=%dK",
-            self._name,
-            brightness,
-            color_temp_kelvin,
-        )
+        self._default_color_temp = self._protocol.normalize_kelvin(color_temp_kelvin)
+        self._power_off_with_brightness_zero = soft_off
+        if not self._has_settings:
+            self._state.brightness = brightness
+            self._state.color_temp = self._default_color_temp
+
+    def saved_settings(self) -> dict[str, Any]:
+        """Remember last settings independently of HA's off-state attributes."""
+        return {
+            key: getattr(self._state, key)
+            for key in (
+                "brightness",
+                "color_temp",
+                "hue",
+                "saturation",
+                "green_magenta",
+                "effect_speed",
+                "effect_strength",
+                "color_mode",
+                "effect",
+            )
+        }
+
+    def restore_settings(self, data: dict[str, Any]) -> None:
+        """Restore fallback settings only, never infer live power from disk."""
+        if self._has_settings or self._revision:
+            return
+        values = {
+            key: data[key]
+            for key in self.saved_settings()
+            if key not in ("effect", "color_mode") and isinstance(data.get(key), int)
+        }
+        if values.get("brightness", 1) <= 0:
+            values.pop("brightness")
+        state = replace(self._state, **values)
+        if self.supports_rgb and data.get("color_mode") == "hs":
+            state.color_mode = "hs"
+        if data.get("effect") in self.effect_list:
+            state.effect = data["effect"]
+        self._normalize(state)
+        self._state = state
+        self._has_settings = True
 
     def diagnostic_dump(self) -> dict[str, Any]:
         """Return diagnostic details for troubleshooting."""
@@ -780,6 +832,17 @@ class NeewerLightDevice:
             "connection": self._connection.diagnostic_dump(),
         }
 
+    def _apply_power_status(self, power_status: bool) -> None:
+        # Soft off leaves the lamp powered. A power-only response cannot
+        # distinguish it from a lit lamp without a brightness reading.
+        if (
+            self._power_off_with_brightness_zero
+            and power_status
+            and self.is_on is False
+        ):
+            return
+        self._state.is_on = power_status
+
     def _apply_synced_state(self, state: dict[str, Any]) -> None:
         """Apply parsed status data from the light without writing to it."""
         mode = state.get("mode")
@@ -801,8 +864,14 @@ class NeewerLightDevice:
             changes.pop("brightness")
             if self._power_off_with_brightness_zero:
                 changes["is_on"] = False
+        elif (
+            self._power_off_with_brightness_zero
+            and changes.get("brightness", 0) > 0
+            and self.is_on is not False
+        ):
+            changes["is_on"] = True
         if mode == "power":
-            changes["is_on"] = state["is_on"]
+            self._apply_power_status(state["is_on"])
         elif mode in ("cct", "hs"):
             changes.update(color_mode=mode if self.supports_rgb else "cct", effect=None)
         elif mode == "effect":
@@ -932,22 +1001,3 @@ class NeewerLightDevice:
 def _elapsed_ms(started_at: float) -> float:
     """Return elapsed milliseconds rounded for diagnostics."""
     return round((time.perf_counter() - started_at) * 1000, 1)
-
-
-async def discover_neewer_lights(timeout: float = 10.0) -> list[BLEDevice]:
-    """Discover Neewer BLE lights."""
-    _LOGGER.debug("Scanning for Neewer lights...")
-    devices = []
-
-    def detection_callback(device: BLEDevice, advertisement_data) -> None:
-        if is_neewer_device(device.name):
-            _LOGGER.debug("Found Neewer device: %s (%s)", device.name, device.address)
-            devices.append(device)
-
-    scanner = BleakScanner(detection_callback=detection_callback)
-    await scanner.start()
-    await asyncio.sleep(timeout)
-    await scanner.stop()
-
-    _LOGGER.info("Found %d Neewer device(s)", len(devices))
-    return devices

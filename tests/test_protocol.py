@@ -8,7 +8,6 @@ import types
 import unittest
 from pathlib import Path
 
-
 COMPONENT_DIR = Path(__file__).resolve().parents[1] / "custom_components" / "neewer_ble"
 PACKAGE_NAME = "neewer_ble"
 
@@ -74,7 +73,7 @@ class NeewerProtocolTest(unittest.TestCase):
             models.default_color_temp_for_options("NEEWER-TL97C", {}), 2500
         )
         self.assertTrue(model.rgb)
-        p = protocol.NeewerProtocol(model, lambda: [])
+        p = protocol.NeewerProtocol(model, list)
         self.assertEqual(
             p.build_cct_command(60, 8500, -20), [120, 135, 3, 60, 85, 30, 177]
         )

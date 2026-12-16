@@ -30,7 +30,7 @@ support for additional devices.
 | Area | Included |
 | --- | --- |
 | Light control | Power, brightness, CCT tuning, RGB/HS color, and FX effects on supported models |
-| Bluetooth | Persistent connection, reconnect button, connect/disconnect switch, connect-time state sync |
+| Bluetooth | Persistent or idle-release connection, pause switch, reconnect button, connect-time state sync |
 | Diagnostics | Connection status, failure notifications, RSSI, adaptive timing, dump and benchmark buttons |
 | Model tuning | Model override, protocol override, CCT min/max, RGB/CCT capability flags |
 | Off behavior | Choose real Neewer power-off command or brightness `0` off mode |
@@ -85,14 +85,18 @@ Open the discovery notification and confirm the device.
 3. Search for **Neewer BLE Lights Extended**.
 4. Select a discovered light or enter the Bluetooth address manually.
 
+Home Assistant handles discovery and adapter selection. Use **Refresh discovered
+lights** if you just switched the light on. If a lamp is out of range at startup,
+Home Assistant retries setup until a connectable adapter sees it.
+
 </details>
 
 ## Usage
 
-After setup, the light appears as a normal Home Assistant light entity. You can:
+After setup, the light appears as a normal Home Assistant light entity.
 
 - Turn the light on and off.
-- Set brightness and color temperature.
+- Set brightness and color temperature in 100 K steps. Positive brightness always sends at least 1%.
 - Fine-tune CCT mode with a visible color-temperature control and
   green/magenta compensation.
 - Set RGB/HS color on supported lights.
@@ -102,8 +106,15 @@ After setup, the light appears as a normal Home Assistant light entity. You can:
 - Reconnect a stale BLE session.
 - Create a diagnostic dump from the device page.
 - Run a BLE benchmark and let the integration adapt polling/command timing.
-- Read the lamp state once after connecting and avoid recurring BLE status
-  polls during normal light control.
+- Read lamp state on setup and explicit reconnect. New commands interrupt pending
+  status reads. Normal slider use does not poll the lamp.
+- Adjust brightness without leaving an active RGB or FX mode. While a write is
+  running, compatible waiting slider changes share one final write.
+
+A failed command raises a Home Assistant error. If a multi-command sequence
+partly succeeds, power may show as unknown. Use **Reconnect** to read it again.
+Writes use BLE without a response, so a successful submission cannot confirm
+that the lamp physically changed.
 
 ## Options
 
@@ -114,12 +125,17 @@ Options are available in two places:
 
 The everyday Bluetooth connection switch and reconnect button are primary device
 controls. Model and default-value overrides are hidden by default to keep the
-device page focused on normal light control.
+device page focused on normal light control. Select **Edit model and protocol
+settings** in the options dialog to change them. Changing capabilities reloads
+the device. Defaults and connection settings apply without a reload.
 
 | Option | Use |
 | --- | --- |
-| Default brightness | Brightness used when turning on without an explicit value |
-| Default color temperature | Color temperature used when turning on. Uses the lowest configured CCT if unset. |
+| Default brightness | Initial level before the lamp reports settings or a command sets them. Turning off preserves the last nonzero level. |
+| Restore previous settings | Optional fallback across restarts and reloads. Fresh lamp readings take precedence. Restoring settings sends no commands. |
+| Pause Bluetooth control | Release the session and block commands until resumed. Also available as a switch on the device. |
+| Disconnect after inactivity | Set to 0 for persistent control (default) or 1–3600 seconds to release the adapter slot when idle. The next command reconnects. |
+| Default color temperature | Initial color temperature. Uses the lowest configured CCT if unset. |
 | Brightness `0` off mode | Sends zero brightness instead of the Neewer power-off command |
 | Model override | Forces a known model profile when auto-detection is wrong |
 | Lowest/highest CCT | Overrides the model Kelvin range, for example `2700` to `6500` |
@@ -172,15 +188,21 @@ script:
 
 ### Another Bluetooth app cannot connect
 
-Turn off the integration's **Connection** switch. Home Assistant will release the
-BLE session so another app can connect.
+Enable **Pause Bluetooth control** to release the lamp and keep automations
+from reconnecting. Close the other app before turning pause off. The regular
+**Connection** switch releases the session only until the next command.
 
 ### Light stops responding
 
 - Press the **Reconnect** button.
 - Restart the light if the BLE stack is stuck.
 - Check RSSI on the device page; weak signal can cause delayed commands.
-- Press **Diagnostic Dump** and include the JSON when opening an issue.
+- Download diagnostics from the integration menu or use **Diagnostic Dump**.
+  Both omit device names, addresses, raw BLE frames and error details.
+- **BLE Benchmark** indicates whether it reused an open connection (warm) or
+  opened a new one (cold). It queries power without changing the light.
+  The most recent write timing includes queue wait and time to first submitted
+  frame. Compare those values under similar conditions.
 
 ### Color temperature looks wrong
 
@@ -205,7 +227,21 @@ Run the lightweight unit tests with:
 python3 -m unittest discover -s tests
 ```
 
-This integration builds on reverse-engineered Neewer BLE protocol work from:
+To also exercise the seven Home Assistant platforms, discovery, options, reload
+and simulated BLE failures, use Python 3.14.2+ in an isolated environment.
+
+```bash
+python3.14 -m venv .venv
+.venv/bin/python -m pip install -r requirements-test.txt
+.venv/bin/python -m unittest discover -s tests
+```
+
+These tests use Home Assistant Core 2026.12.0 and a simulated Bluetooth client.
+The client tests and Core tests are skipped when Home Assistant is absent.
+
+## Credits
+
+The integration draws on the following projects.
 
 - [Yurij Mikhalevich’s integration](https://github.com/yurijmikhalevich/neewer-ble-homeassistant) for GL1 profiles and ideas for Kelvin handling, state updates and discovery
 - [NeewerLite](https://github.com/keefo/NeewerLite)

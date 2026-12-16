@@ -85,15 +85,10 @@ class NeewerDiagnosticDumpButton(NeewerEntityMixin, ButtonEntity):
         dump = self._device.diagnostic_dump()
         dump_text = json.dumps(dump, indent=2, sort_keys=True)
 
-        _LOGGER.info(
-            "Neewer diagnostic dump for %s:\n%s",
-            self._device.name,
-            dump_text,
-        )
         persistent_notification.async_create(
             self.hass,
             f"```json\n{dump_text}\n```",
-            title=f"Neewer BLE diagnostics: {self._device.name}",
+            title=f"Neewer BLE diagnostics · {self._device.model_name}",
             notification_id=(
                 "neewer_ble_diagnostics_"
                 f"{self._device.address.replace(':', '_').lower()}"
@@ -118,17 +113,11 @@ class NeewerBenchmarkButton(NeewerEntityMixin, ButtonEntity):
         benchmark = await self._device.async_benchmark()
         benchmark_text = json.dumps(benchmark, indent=2, sort_keys=True)
 
-        _LOGGER.info(
-            "Neewer BLE benchmark for %s:\n%s",
-            self._device.name,
-            benchmark_text,
-        )
         persistent_notification.async_create(
             self.hass,
             f"```json\n{benchmark_text}\n```",
-            title=f"Neewer BLE benchmark: {self._device.name}",
+            title=f"Neewer BLE benchmark · {self._device.model_name}",
             notification_id=(
-                "neewer_ble_benchmark_"
-                f"{self._device.address.replace(':', '_').lower()}"
+                f"neewer_ble_benchmark_{self._device.address.replace(':', '_').lower()}"
             ),
         )

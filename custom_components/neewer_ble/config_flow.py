@@ -3,31 +3,36 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
-import voluptuous as vol
-from bleak import BleakScanner
-from bleak.backends.device import BLEDevice
+try:
+    import probatio as vol
+except ImportError:  # Older Home Assistant releases
+    import voluptuous as vol
 
 from homeassistant import config_entries
 from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
     async_discovered_service_info,
+    async_last_service_info,
 )
 from homeassistant.const import CONF_ADDRESS, CONF_NAME
 from homeassistant.data_entry_flow import FlowResult
 
 from .const import (
-    BLE_SCAN_TIMEOUT,
     CONF_ADVERTISED_NAME,
     CONF_CCT_MAX_KELVIN,
     CONF_CCT_MIN_KELVIN,
     CONF_CCT_ONLY,
-    CONF_DEFAULT_COLOR_TEMP,
     CONF_DEFAULT_BRIGHTNESS,
+    CONF_DEFAULT_COLOR_TEMP,
+    CONF_IDLE_SECONDS,
     CONF_LIGHT_TYPE,
     CONF_MODEL_OVERRIDE,
+    CONF_PAUSED,
     CONF_POWER_OFF_WITH_BRIGHTNESS_ZERO,
+    CONF_RESTORE,
     CONF_SUPPORTS_RGB,
     DEFAULT_BRIGHTNESS,
     DOMAIN,
@@ -42,6 +47,7 @@ from .models import (
     model_from_options,
     model_options,
 )
+from .options import validation_error
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -53,7 +59,7 @@ class NeewerBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         """Initialize the config flow."""
-        self._discovered_devices: dict[str, BLEDevice] = {}
+        self._discovered_devices: dict[str, str] = {}
         self._discovery_info: BluetoothServiceInfoBleak | None = None
 
     @staticmethod
@@ -61,19 +67,19 @@ class NeewerBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         config_entry: config_entries.ConfigEntry,
     ) -> config_entries.OptionsFlow:
         """Get the options flow for this handler."""
-        return NeewerBLEOptionsFlow()
+        return NeewerBLEOptionsFlow(config_entry)
 
     async def async_step_bluetooth(
         self, discovery_info: BluetoothServiceInfoBleak
     ) -> FlowResult:
         """Handle the bluetooth discovery step."""
         _LOGGER.debug("Bluetooth discovery: %s", discovery_info)
-        
+
         await self.async_set_unique_id(discovery_info.address)
         self._abort_if_unique_id_configured()
-        
+
         self._discovery_info = discovery_info
-        
+
         # Check if this looks like a Neewer device
         advertised_name = discovery_info.name or ""
         if not is_neewer_device(advertised_name):
@@ -82,7 +88,7 @@ class NeewerBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self.context["title_placeholders"] = {
             "name": friendly_name(advertised_name),
         }
-        
+
         return await self.async_step_bluetooth_confirm()
 
     async def async_step_bluetooth_confirm(
@@ -101,7 +107,6 @@ class NeewerBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 },
             )
 
-        self._set_confirm_only()
         return self.async_show_form(
             step_id="bluetooth_confirm",
             description_placeholders={
@@ -123,9 +128,10 @@ class NeewerBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if address == "manual":
                 return await self.async_step_manual()
 
+            if address == "refresh":
+                return await self.async_step_user()
             if address in self._discovered_devices:
-                device = self._discovered_devices[address]
-                advertised_name = device.name or ""
+                advertised_name = self._discovered_devices[address]
                 name = friendly_name(advertised_name)
                 await self.async_set_unique_id(address)
                 self._abort_if_unique_id_configured()
@@ -142,14 +148,18 @@ class NeewerBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = "device_not_found"
 
         # Scan for devices
-        await self._async_discover_devices()
+        self._discovered_devices = {
+            info.address: info.name
+            for info in async_discovered_service_info(self.hass, connectable=True)
+            if is_neewer_device(info.name)
+        }
 
         # Build the selection schema - always include manual option
         device_options = {
-            address: f"{friendly_name(device.name)} ({address})"
-            for address, device in self._discovered_devices.items()
+            address: f"{friendly_name(advertisement)} ({address})"
+            for address, advertisement in self._discovered_devices.items()
         }
-        # Add manual entry option
+        device_options["refresh"] = "Refresh discovered lights"
         device_options["manual"] = "Enter address manually..."
 
         return self.async_show_form(
@@ -169,22 +179,22 @@ class NeewerBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            address = user_input[CONF_ADDRESS].upper()
+            address = user_input[CONF_ADDRESS].strip().upper()
             name = user_input.get(CONF_NAME, "Neewer Light")
-            
-            # Validate address format (basic check)
-            if len(address) != 17 or address.count(":") != 5:
+
+            if not re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}", address):
                 errors["base"] = "invalid_address"
             else:
                 await self.async_set_unique_id(address)
                 self._abort_if_unique_id_configured()
-                
+
+                info = async_last_service_info(self.hass, address, connectable=True)
                 return self.async_create_entry(
                     title=name,
                     data={
                         CONF_ADDRESS: address,
                         CONF_NAME: name,
-                        CONF_ADVERTISED_NAME: name,
+                        CONF_ADVERTISED_NAME: info.name if info else "",
                     },
                 )
 
@@ -199,83 +209,34 @@ class NeewerBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def _async_discover_devices(self) -> None:
-        """Discover Neewer BLE devices."""
-        self._discovered_devices = {}
-
-        # First check already discovered bluetooth devices in HA
-        try:
-            for discovery_info in async_discovered_service_info(self.hass, connectable=True):
-                if is_neewer_device(discovery_info.name):
-                    self._discovered_devices[discovery_info.address] = discovery_info.device
-        except Exception as err:
-            _LOGGER.debug("Error checking HA bluetooth discoveries: %s", err)
-
-        # If no devices found via HA, do a direct scan
-        if not self._discovered_devices:
-            _LOGGER.debug("No devices from HA, performing direct BLE scan...")
-            try:
-                devices = await BleakScanner.discover(timeout=BLE_SCAN_TIMEOUT)
-                for device in devices:
-                    if is_neewer_device(device.name):
-                        self._discovered_devices[device.address] = device
-            except Exception as err:
-                _LOGGER.error("BLE scan failed: %s", err)
-
-        _LOGGER.debug("Discovered %d Neewer device(s)", len(self._discovered_devices))
-
 
 class NeewerBLEOptionsFlow(config_entries.OptionsFlow):
-    """Handle options flow for Neewer BLE Lights."""
+    """Keep model overrides separate from everyday preferences."""
+
+    def __init__(self, entry: config_entries.ConfigEntry) -> None:
+        self._name = entry.data.get(CONF_ADVERTISED_NAME, entry.data.get(CONF_NAME, ""))
+        self._options = dict(entry.options)
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Manage the options."""
-        errors: dict[str, str] = {}
-        device_name = self.config_entry.data.get(
-            CONF_ADVERTISED_NAME,
-            self.config_entry.data.get(CONF_NAME, ""),
-        )
-        stored_options = dict(self.config_entry.options)
-        options = stored_options
-
+        errors = {}
+        options = self._options
         if user_input is not None:
-            options = self._normalize_user_options(
-                device_name,
-                dict(user_input),
-                stored_options,
-            )
-            model_info = model_from_options(device_name, options)
-            min_kelvin, max_kelvin = model_info.cct_range
-            default_color_temp = default_color_temp_for_options(device_name, options)
-
-            if min_kelvin >= max_kelvin:
-                errors["base"] = "invalid_cct_range"
-            elif not min_kelvin <= default_color_temp <= max_kelvin:
-                errors["base"] = "default_color_temp_out_of_range"
+            values = dict(user_input)
+            advanced = values.pop("advanced", False)
+            options.update(values)
+            if (
+                options.get(CONF_DEFAULT_COLOR_TEMP)
+                == model_from_options(self._name, options).cct_range[0]
+            ):
+                options.pop(CONF_DEFAULT_COLOR_TEMP, None)
+            if advanced:
+                return await self.async_step_advanced()
+            if error := validation_error(self._name, options):
+                errors["base"] = error
             else:
                 return self.async_create_entry(title="", data=options)
-
-        available_models = model_options()
-        model_code = options.get(CONF_MODEL_OVERRIDE, MODEL_AUTO)
-        if model_code not in available_models:
-            model_code = MODEL_AUTO
-
-        base_model = base_model_for_options(device_name, options)
-        base_min_kelvin, base_max_kelvin = base_model.cct_range
-
-        current_brightness = options.get(
-            CONF_DEFAULT_BRIGHTNESS, DEFAULT_BRIGHTNESS
-        )
-        current_min_kelvin = options.get(CONF_CCT_MIN_KELVIN, base_min_kelvin)
-        current_max_kelvin = options.get(CONF_CCT_MAX_KELVIN, base_max_kelvin)
-        current_color_temp = options.get(
-            CONF_DEFAULT_COLOR_TEMP, current_min_kelvin
-        )
-        current_light_type = options.get(CONF_LIGHT_TYPE, base_model.light_type)
-        if current_light_type not in LIGHT_TYPE_OPTIONS:
-            current_light_type = base_model.light_type
 
         return self.async_show_form(
             step_id="init",
@@ -283,47 +244,88 @@ class NeewerBLEOptionsFlow(config_entries.OptionsFlow):
                 {
                     vol.Optional(
                         CONF_DEFAULT_BRIGHTNESS,
-                        default=current_brightness,
+                        default=options.get(
+                            CONF_DEFAULT_BRIGHTNESS, DEFAULT_BRIGHTNESS
+                        ),
                     ): vol.All(vol.Coerce(int), vol.Range(min=1, max=100)),
                     vol.Optional(
                         CONF_DEFAULT_COLOR_TEMP,
-                        default=current_color_temp,
+                        default=default_color_temp_for_options(self._name, options),
                     ): vol.All(vol.Coerce(int), vol.Range(min=1000, max=10000)),
                     vol.Optional(
                         CONF_POWER_OFF_WITH_BRIGHTNESS_ZERO,
                         default=options.get(CONF_POWER_OFF_WITH_BRIGHTNESS_ZERO, False),
                     ): bool,
                     vol.Optional(
-                        CONF_MODEL_OVERRIDE,
-                        default=model_code,
-                    ): vol.In(available_models),
-                    vol.Optional(
-                        CONF_CCT_MIN_KELVIN,
-                        default=current_min_kelvin,
-                    ): vol.All(vol.Coerce(int), vol.Range(min=1000, max=10000)),
-                    vol.Optional(
-                        CONF_CCT_MAX_KELVIN,
-                        default=current_max_kelvin,
-                    ): vol.All(vol.Coerce(int), vol.Range(min=1000, max=10000)),
-                    vol.Optional(
-                        CONF_SUPPORTS_RGB,
-                        default=options.get(CONF_SUPPORTS_RGB, base_model.rgb),
+                        CONF_RESTORE, default=options.get(CONF_RESTORE, False)
                     ): bool,
                     vol.Optional(
-                        CONF_CCT_ONLY,
-                        default=options.get(CONF_CCT_ONLY, base_model.cct_only),
+                        CONF_PAUSED, default=options.get(CONF_PAUSED, False)
                     ): bool,
                     vol.Optional(
-                        CONF_LIGHT_TYPE,
-                        default=current_light_type,
-                    ): vol.In(LIGHT_TYPE_OPTIONS),
+                        CONF_IDLE_SECONDS, default=options.get(CONF_IDLE_SECONDS, 0)
+                    ): vol.All(vol.Coerce(int), vol.Range(min=0, max=3600)),
+                    vol.Optional("advanced", default=False): bool,
                 }
             ),
             errors=errors,
         )
 
+    async def async_step_advanced(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        options = self._options
+        errors = {}
+        if user_input is not None:
+            values = dict(user_input)
+            reset = values.pop("reset_overrides", False)
+            options = self._normalize_user_options(
+                self._name, {**self._options, **values}, self._options
+            )
+            if reset:
+                for key in (
+                    CONF_CCT_MIN_KELVIN,
+                    CONF_CCT_MAX_KELVIN,
+                    CONF_CCT_ONLY,
+                    CONF_SUPPORTS_RGB,
+                    CONF_LIGHT_TYPE,
+                    CONF_DEFAULT_COLOR_TEMP,
+                ):
+                    options.pop(key, None)
+            if error := validation_error(self._name, options):
+                errors["base"] = error
+            else:
+                return self.async_create_entry(title="", data=options)
+
+        model = model_from_options(self._name, options)
+        low, high = model.cct_range
+        return self.async_show_form(
+            step_id="advanced",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(
+                        CONF_MODEL_OVERRIDE,
+                        default=options.get(CONF_MODEL_OVERRIDE, MODEL_AUTO),
+                    ): vol.In(model_options()),
+                    vol.Optional(CONF_CCT_MIN_KELVIN, default=low): vol.All(
+                        vol.Coerce(int), vol.Range(min=1000, max=10000)
+                    ),
+                    vol.Optional(CONF_CCT_MAX_KELVIN, default=high): vol.All(
+                        vol.Coerce(int), vol.Range(min=1000, max=10000)
+                    ),
+                    vol.Optional(CONF_SUPPORTS_RGB, default=model.rgb): bool,
+                    vol.Optional(CONF_CCT_ONLY, default=model.cct_only): bool,
+                    vol.Optional(CONF_LIGHT_TYPE, default=model.light_type): vol.In(
+                        LIGHT_TYPE_OPTIONS
+                    ),
+                    vol.Optional("reset_overrides", default=False): bool,
+                }
+            ),
+            errors=errors,
+        )
+
+    @staticmethod
     def _normalize_user_options(
-        self,
         device_name: str,
         user_input: dict[str, Any],
         stored_options: dict[str, Any],
@@ -342,25 +344,5 @@ class NeewerBLEOptionsFlow(config_entries.OptionsFlow):
         for key, previous_value in previous_defaults.items():
             if key not in stored_options and user_input.get(key) == previous_value:
                 user_input.pop(key, None)
-
-        previous_default_color_temp = default_color_temp_for_options(
-            device_name,
-            stored_options,
-        )
-        final_default_options = dict(user_input)
-        final_default_options.pop(CONF_DEFAULT_COLOR_TEMP, None)
-        final_min_kelvin = model_from_options(
-            device_name,
-            final_default_options,
-        ).cct_range[0]
-        if (
-            (
-                CONF_DEFAULT_COLOR_TEMP not in stored_options
-                and user_input.get(CONF_DEFAULT_COLOR_TEMP)
-                == previous_default_color_temp
-            )
-            or user_input.get(CONF_DEFAULT_COLOR_TEMP) == final_min_kelvin
-        ):
-            user_input.pop(CONF_DEFAULT_COLOR_TEMP, None)
 
         return user_input

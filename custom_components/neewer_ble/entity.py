@@ -14,6 +14,7 @@ from .device import NeewerLightDevice
 class NeewerEntityMixin:
     """Mixin with common Neewer entity attributes and callbacks."""
 
+    _attr_should_poll = False
     _device: NeewerLightDevice
 
     def _setup_neewer_entity(

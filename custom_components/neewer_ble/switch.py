@@ -15,6 +15,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import (
     CONF_ADVERTISED_NAME,
     CONF_CCT_ONLY,
+    CONF_PAUSED,
     CONF_POWER_OFF_WITH_BRIGHTNESS_ZERO,
     CONF_SUPPORTS_RGB,
     DOMAIN,
@@ -43,6 +44,13 @@ class SwitchDescription:
 
 
 OPTION_SWITCH_DESCRIPTIONS = (
+    SwitchDescription(
+        key=CONF_PAUSED,
+        name="Pause Bluetooth control",
+        unique_suffix="pause_bluetooth",
+        icon="mdi:bluetooth-off",
+        default_value=False,
+    ),
     SwitchDescription(
         key=CONF_POWER_OFF_WITH_BRIGHTNESS_ZERO,
         name="Use Brightness 0 Off",
@@ -120,10 +128,6 @@ class NeewerConnectionSwitch(NeewerEntityMixin, SwitchEntity):
 
     async def async_turn_off(self, **kwargs) -> None:
         """Disconnect from the light."""
-        if not self._device.is_connected:
-            _LOGGER.debug("%s is already disconnected", self._device.name)
-            return
-
         _LOGGER.info("Disconnecting from %s via switch entity", self._device.name)
         await self._device.disconnect()
 
@@ -145,6 +149,9 @@ class NeewerOptionSwitch(NeewerEntityMixin, SwitchEntity):
         """Initialize the switch."""
         self._entry = entry
         self._description = description
+        if description.key == CONF_PAUSED:
+            self._attr_entity_registry_enabled_default = True
+            self._attr_entity_registry_visible_default = True
         self._attr_name = description.name
         self._attr_icon = description.icon
         self._setup_neewer_entity(device, entry, description.unique_suffix)

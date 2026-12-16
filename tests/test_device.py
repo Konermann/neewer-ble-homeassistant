@@ -208,6 +208,69 @@ class DeviceTest(unittest.IsolatedAsyncioTestCase):
             await self.d.close()
             self.assertFalse(await self.d.turn_on())
 
+    async def test_soft_off_retains_brightness_when_power_still_on(self):
+        d, client = lamp(power_off_with_brightness_zero=True)
+        await d.turn_on(63, 5600)
+        await d.turn_off()
+        self.assertEqual(client.frames[-1][3], 0)
+        self.assertFalse(d.is_on)
+        d._apply_power_status(True)
+        self.assertFalse(d.is_on)
+        d._apply_synced_state({"mode": "cct", "brightness": 0})
+        await d.turn_on()
+        self.assertTrue(d.is_on)
+        self.assertEqual(client.frames[-1][3], 63)
+
+    async def test_live_status_wins_over_restored_settings(self):
+        self.d.restore_settings({"brightness": 36, "color_temp": 4100})
+        self.assertEqual(self.d.brightness, 36)
+        self.assertIsNone(self.d.is_on)
+        write = self.client.write_gatt_char
+
+        async def respond(uuid, data, response):
+            await write(uuid, data, response)
+            if data[1] == 0x85:
+                self.client.receive(0, bytearray([0x78, 2, 1, 1]))
+            else:
+                self.client.receive(0, bytearray([0x78, 0x87, 3, 80, 54, 49]))
+
+        self.client.write_gatt_char = respond
+        self.assertTrue(await self.d.async_sync_state_after_connect())
+        self.d.restore_settings({"brightness": 23})
+        self.assertTrue(self.d.is_on)
+        self.assertEqual(self.d.brightness, 80)
+        self.assertEqual(self.d.color_temp_kelvin, 5400)
+        self.assertEqual(self.d.green_magenta, -1)
+
+    async def test_reconnect_after_adapter_disappears(self):
+        d, client = lamp(resolve=lambda: None)
+        await d.disconnect()
+        with self.assertLogs(connection.__name__, "ERROR"):
+            self.assertFalse(await d.set_brightness(21))
+        self.assertEqual(d.brightness, 100)
+        self.assertIn("adapter", d.last_connection_error)
+        self.assertFalse(client.frames)
+
+    async def test_cancelled_write_releases_connection(self):
+        self.client.gate.clear()
+        task = asyncio.create_task(self.d.turn_on(50))
+        await self.client.ready.wait()
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertFalse(self.d.is_connected)
+        self.assertIsNone(self.d.is_on)
+        self.assertEqual(self.d.brightness, 100)
+
+    async def test_diagnostics_drop_sensitive_frame_and_failure(self):
+        d, client = lamp("NW-20220051&FFFFFFFF")
+        await d.turn_on(80, 5600)
+        self.assertIn(bytes([1, 2, 3, 4, 5, 6]), client.frames[-1])
+        d._connection._last_error = "Failed connection to 01:02:03:04:05:06"
+        report = str(d.diagnostic_dump())
+        for data in (d.address, d.name, "1, 2, 3, 4, 5, 6", "Failed connection"):
+            self.assertNotIn(data, report)
+
     async def test_interrupted_sync_on_unload(self):
         await self.d.disconnect()
         client = Client()

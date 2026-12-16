@@ -18,8 +18,9 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
 
-from .const import DOMAIN
+from .const import CONF_RESTORE, DOMAIN
 from .device import NeewerLightDevice
 from .entity import NeewerEntityMixin
 
@@ -47,7 +48,7 @@ async def async_setup_entry(
     async_add_entities([NeewerBLELight(device, entry)])
 
 
-class NeewerBLELight(NeewerEntityMixin, LightEntity):
+class NeewerBLELight(NeewerEntityMixin, LightEntity, RestoreEntity):
     """Representation of a Neewer BLE Light."""
 
     _attr_has_entity_name = True
@@ -56,16 +57,12 @@ class NeewerBLELight(NeewerEntityMixin, LightEntity):
 
     def __init__(self, device: NeewerLightDevice, entry: ConfigEntry) -> None:
         """Initialize the light."""
+        self._entry = entry
         self._setup_neewer_entity(device, entry)
 
-        # Determine supported color modes
+        self._attr_supported_color_modes = {ColorMode.COLOR_TEMP}
         if device.supports_rgb:
-            supported_color_modes = {ColorMode.COLOR_TEMP, ColorMode.HS}
-            self._attr_color_mode = ColorMode.COLOR_TEMP
-        else:
-            supported_color_modes = {ColorMode.COLOR_TEMP}
-            self._attr_color_mode = ColorMode.COLOR_TEMP
-        self._attr_supported_color_modes = supported_color_modes
+            self._attr_supported_color_modes.add(ColorMode.HS)
 
         # Color temperature range
         min_kelvin, max_kelvin = device.color_temp_range
@@ -75,6 +72,18 @@ class NeewerBLELight(NeewerEntityMixin, LightEntity):
         if device.effect_list:
             self._attr_supported_features = LightEntityFeature.EFFECT
             self._attr_effect_list = device.effect_list
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        if self._entry.options.get(CONF_RESTORE, False):
+            stored = await self.async_get_last_extra_data()
+            if stored is not None:
+                self._device.restore_settings(stored.as_dict())
+                self._device.notify_update_callbacks()
+
+    @property
+    def extra_restore_state_data(self) -> RestoredExtraData:
+        return RestoredExtraData(self._device.saved_settings())
 
     @property
     def is_on(self) -> bool | None:
@@ -131,15 +140,6 @@ class NeewerBLELight(NeewerEntityMixin, LightEntity):
             attributes["fx_strength"] = self._device.effect_strength
 
         return attributes
-
-    @property
-    def available(self) -> bool:
-        """Return True if entity is available.
-
-        Always returns True since BLE connections are on-demand.
-        The connection status entity exposes BLE health separately.
-        """
-        return True
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the light."""

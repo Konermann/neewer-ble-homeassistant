@@ -4,31 +4,32 @@ from __future__ import annotations
 
 import logging
 
-from bleak.backends.device import BLEDevice
-
 from homeassistant.components.bluetooth import (
     async_ble_device_from_address,
+    async_last_service_info,
 )
-try:
-    from homeassistant.components.bluetooth import async_last_service_info
-except ImportError:
-    async_last_service_info = None
-
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import entity_registry as er
 
 from .const import (
     CONF_ADVERTISED_NAME,
-    DOMAIN,
-    DEFAULT_BRIGHTNESS,
     CONF_DEFAULT_BRIGHTNESS,
-    CONF_DEFAULT_COLOR_TEMP,
+    CONF_IDLE_SECONDS,
+    CONF_PAUSED,
     CONF_POWER_OFF_WITH_BRIGHTNESS_ZERO,
+    DEFAULT_BRIGHTNESS,
+    DOMAIN,
 )
 from .device import NeewerLightDevice
-from .models import default_color_temp_for_options, model_from_options
+from .models import (
+    UNKNOWN_MODEL,
+    default_color_temp_for_options,
+    detect_model,
+    model_from_options,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -64,95 +65,80 @@ PLATFORMS: list[Platform] = [
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Neewer BLE Lights from a config entry."""
-    address: str = entry.data[CONF_ADDRESS]
-    name: str = entry.data.get("name", "Neewer Light")
-    advertised_name: str = entry.data.get(CONF_ADVERTISED_NAME, name)
+    address = entry.data[CONF_ADDRESS].upper()
 
-    _LOGGER.info("Setting up Neewer BLE device: %s (%s)", name, address)
+    def resolve():
+        return async_ble_device_from_address(hass, address, connectable=True)
 
-    # Try to get the BLE device
-    address_upper = address.upper()
-    service_info = None
-    if async_last_service_info is not None:
-        service_info = async_last_service_info(hass, address_upper, connectable=True)
-
-    ble_device = async_ble_device_from_address(hass, address_upper, connectable=True)
-    if ble_device is None and service_info is not None:
-        ble_device = service_info.device
-
+    ble_device = resolve()
     if ble_device is None:
-        _LOGGER.warning(
-            "Device %s not found via HA Bluetooth, creating placeholder with name '%s'",
-            address,
-            name,
+        raise ConfigEntryNotReady(
+            f"No connectable Bluetooth adapter can see {entry.title}"
         )
-        # Create a minimal BLE device object for connection attempts
-        # The actual connection will happen when commands are sent
-        ble_device = BLEDevice(
-            address=address,
-            name=advertised_name,
-            details={},
-            rssi=-100,
+
+    info = async_last_service_info(hass, address, connectable=True)
+    live_name = (info.name if info else None) or ble_device.name
+    stored_name = entry.data.get(CONF_ADVERTISED_NAME) or entry.data.get("name", "")
+    name = stored_name
+    if live_name and (
+        detect_model(live_name) != UNKNOWN_MODEL
+        or detect_model(stored_name) == UNKNOWN_MODEL
+    ):
+        name = live_name
+    if name != entry.data.get(CONF_ADVERTISED_NAME):
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_ADVERTISED_NAME: name}
         )
-    else:
-        _LOGGER.info("Found BLE device: %s (%s)", ble_device.name, ble_device.address)
 
-    # Get options with defaults
-    default_brightness = entry.options.get(CONF_DEFAULT_BRIGHTNESS, DEFAULT_BRIGHTNESS)
-    model_info = model_from_options(advertised_name, entry.options)
-    default_color_temp = default_color_temp_for_options(
-        advertised_name,
-        entry.options,
-    )
-    power_off_with_brightness_zero = entry.options.get(
-        CONF_POWER_OFF_WITH_BRIGHTNESS_ZERO, False
-    )
-
-    # Create the device handler
     device = NeewerLightDevice(
         ble_device,
-        model_info=model_info,
-        default_brightness=default_brightness,
-        default_color_temp=default_color_temp,
-        power_off_with_brightness_zero=power_off_with_brightness_zero,
+        model_info=model_from_options(name, entry.options),
+        default_brightness=entry.options.get(
+            CONF_DEFAULT_BRIGHTNESS, DEFAULT_BRIGHTNESS
+        ),
+        default_color_temp=default_color_temp_for_options(name, entry.options),
+        power_off_with_brightness_zero=entry.options.get(
+            CONF_POWER_OFF_WITH_BRIGHTNESS_ZERO, False
+        ),
+        resolve=resolve,
+        paused=entry.options.get(CONF_PAUSED, False),
+        idle_seconds=entry.options.get(CONF_IDLE_SECONDS, 0),
     )
-    if service_info is not None:
-        device.update_ble_device(service_info.device, service_info.rssi)
+    if info is not None:
+        device.update_ble_device(ble_device, info.rssi)
 
-    _LOGGER.info(
-        "Created device handler - Model: %s, RGB: %s, Infinity: %s, "
-        "Default Bri: %d, Default CT: %dK",
-        device.model_name,
-        device.supports_rgb,
-        device.uses_infinity_protocol,
-        default_brightness,
-        default_color_temp,
-    )
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = device
+    # Restore any fallback settings before scheduling the authoritative lamp read.
+    try:
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except BaseException:
+        hass.data[DOMAIN].pop(entry.entry_id, None)
+        await device.close()
+        raise
 
-    # Store the device
-    hass.data.setdefault(DOMAIN, {})
-    hass.data[DOMAIN][entry.entry_id] = device
-
-    # Start connecting immediately so the first user command does not pay the
-    # full BLE connection cost.
-    _LOGGER.debug("Scheduling initial BLE connection for %s", name)
-    initial_connect_task = hass.async_create_task(device.connect())
-    entry.async_on_unload(initial_connect_task.cancel)
-
-    # Set up platforms
-    _LOGGER.debug("Forwarding setup to platforms: %s", PLATFORMS)
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-
-    # Listen for options updates
+    if not device.paused:
+        initial_connect = hass.async_create_task(device.connect())
+        entry.async_on_unload(initial_connect.cancel)
     entry.async_on_unload(entry.add_update_listener(async_update_options))
-
-    _LOGGER.info("Setup complete for %s", name)
     return True
 
 
 async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Handle options update."""
-    await hass.config_entries.async_reload(entry.entry_id)
+    """Only changed capabilities require rebuilding the entities."""
+    device = hass.data[DOMAIN][entry.entry_id]
+    name = entry.data[CONF_ADVERTISED_NAME]
+    options = entry.options
+    if device.model_info != model_from_options(name, options):
+        await hass.config_entries.async_reload(entry.entry_id)
+        return
+    device.set_defaults(
+        options.get(CONF_DEFAULT_BRIGHTNESS, DEFAULT_BRIGHTNESS),
+        default_color_temp_for_options(name, options),
+        options.get(CONF_POWER_OFF_WITH_BRIGHTNESS_ZERO, False),
+    )
+    await device.configure_connection(
+        options.get(CONF_PAUSED, False), options.get(CONF_IDLE_SECONDS, 0)
+    )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -218,13 +204,9 @@ def _migrate_entity_registry(
             if should_hide:
                 update_kwargs["hidden_by"] = er.RegistryEntryHider.INTEGRATION
 
-            if (
-                registry_entry.disabled_by is None
-                and (
-                    should_hide
-                    or registry_entry.hidden_by
-                    == er.RegistryEntryHider.INTEGRATION
-                )
+            if registry_entry.disabled_by is None and (
+                should_hide
+                or registry_entry.hidden_by == er.RegistryEntryHider.INTEGRATION
             ):
                 update_kwargs["disabled_by"] = er.RegistryEntryDisabler.INTEGRATION
 

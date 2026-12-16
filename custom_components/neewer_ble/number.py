@@ -248,7 +248,10 @@ class NeewerRuntimeNumber(NeewerEntityMixin, NumberEntity):
             return
 
         if not success:
-            raise HomeAssistantError(f"Failed to update {self._attr_name}")
+            raise HomeAssistantError(
+                self._device.last_connection_error
+                or f"Failed to update {self._attr_name}"
+            )
 
 
 class NeewerOptionNumber(NeewerEntityMixin, NumberEntity):
@@ -319,7 +322,6 @@ class NeewerOptionNumber(NeewerEntityMixin, NumberEntity):
     async def async_set_native_value(self, value: float) -> None:
         """Update the stored option value."""
         new_value = int(value)
-        self._validate_value(new_value)
         update_entry_option(
             self.hass,
             self._entry,
@@ -335,23 +337,3 @@ class NeewerOptionNumber(NeewerEntityMixin, NumberEntity):
             self._entry.data.get(CONF_NAME, self._device.name),
         )
         return model_from_options(device_name, self._entry.options).cct_range
-
-    def _validate_value(self, value: int) -> None:
-        """Validate a value before saving it to options."""
-        min_kelvin, max_kelvin = self._current_cct_range
-
-        if self._description.key == CONF_CCT_MIN_KELVIN and value >= max_kelvin:
-            raise HomeAssistantError(
-                "Lowest color temperature must be lower than highest color temperature"
-            )
-
-        if self._description.key == CONF_CCT_MAX_KELVIN and value <= min_kelvin:
-            raise HomeAssistantError(
-                "Highest color temperature must be higher than lowest color temperature"
-            )
-
-        if self._description.key == CONF_DEFAULT_COLOR_TEMP:
-            if not min_kelvin <= value <= max_kelvin:
-                raise HomeAssistantError(
-                    "Default color temperature must be within the configured range"
-                )

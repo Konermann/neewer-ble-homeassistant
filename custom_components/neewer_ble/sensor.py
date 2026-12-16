@@ -6,14 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
 
-from homeassistant.components.bluetooth import (
-    async_ble_device_from_address,
-)
-try:
-    from homeassistant.components.bluetooth import async_last_service_info
-except ImportError:
-    async_last_service_info = None
-
+from homeassistant.components.bluetooth import async_last_service_info
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -171,6 +164,7 @@ class NeewerSignalStrengthSensor(NeewerEntityMixin, SensorEntity):
 
     _attr_has_entity_name = True
     _attr_name = "Signal Strength"
+    _attr_should_poll = True
     _attr_device_class = SensorDeviceClass.SIGNAL_STRENGTH
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_native_unit_of_measurement = "dBm"
@@ -187,26 +181,11 @@ class NeewerSignalStrengthSensor(NeewerEntityMixin, SensorEntity):
 
     async def async_update(self) -> None:
         """Refresh the cached BLE RSSI from Home Assistant."""
-        service_info = None
-        if async_last_service_info is not None:
-            service_info = async_last_service_info(
-                self.hass,
-                self._device.address.upper(),
-                connectable=True,
-            )
-
-        if service_info is not None:
-            self._device.update_ble_device(service_info.device, service_info.rssi)
-            return
-
-        ble_device = async_ble_device_from_address(
-            self.hass,
-            self._device.address.upper(),
-            connectable=True,
+        info = async_last_service_info(
+            self.hass, self._device.address.upper(), connectable=True
         )
-
-        if ble_device is not None:
-            self._device.update_ble_device(ble_device)
+        if info is not None:
+            self._device.update_ble_device(info.device, info.rssi)
 
     @callback
     def _handle_device_update(self) -> None:
