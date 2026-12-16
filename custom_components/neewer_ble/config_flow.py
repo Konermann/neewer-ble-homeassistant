@@ -260,7 +260,7 @@ class NeewerBLEOptionsFlow(config_entries.OptionsFlow):
         return self.async_show_form(
             step_id="init",
             description_placeholders={
-                "migration_url": "https://github.com/Konermann/neewer-ble-extended#migration"
+                "migration_url": "https://github.com/Konermann/neewer-ble-homeassistant#migration"
             },
             data_schema=vol.Schema(
                 {

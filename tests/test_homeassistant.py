@@ -240,7 +240,7 @@ class HomeAssistantTest(unittest.IsolatedAsyncioTestCase):
         original = self.entry.runtime_data
         flow = await hass.config_entries.options.async_init(self.entry.entry_id)
         self.assertIn(
-            "neewer-ble-extended#migration",
+            "neewer-ble-homeassistant#migration",
             flow["description_placeholders"]["migration_url"],
         )
         configure = hass.config_entries.options.async_configure

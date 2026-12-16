@@ -1,6 +1,6 @@
-# Neewer BLE Lights Extended guide
+# Neewer BLE Lights Extended (Legacy) guide
 
-[Quick start](../README.md) · [Live dimming](#live-brightness-while-dragging) · [Options](#options) · [Troubleshooting](#troubleshooting) · [CB100C benchmark](benchmark.md)
+[Migration](../README.md#migration) · [Live dimming](#live-brightness-while-dragging) · [Options](#options) · [Troubleshooting](#troubleshooting) · [CB100C benchmark](https://github.com/Konermann/neewer-ble-extended/blob/main/docs/benchmark.md)
 
 ## Supported Devices
 
@@ -22,25 +22,19 @@ Unknown Neewer BLE lights may still work with model/capability overrides.
 
 ## Installation
 
-### Home Assistant 2026.11 or newer
+For a new installation, [use Neewer BLE Lights Extended](https://github.com/Konermann/neewer-ble-extended). Existing users can [move their lights](../README.md#migration) or continue with Legacy.
 
-1. [Open Neewer BLE Lights Extended in Marketplace](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Konermann&repository=neewer-ble-homeassistant&category=integration).
-   You can also use **Settings → Marketplace → Add from link** and enter
-   `Konermann/neewer-ble-homeassistant`. Connect GitHub if prompted and select
-   **Integration**. Check that the repository owner is **Konermann**.
-2. Select **Install** and restart Home Assistant if prompted. For a first
-   installation, add your lamp under **Settings → Devices & services**.
-3. Future updates appear under **Settings → Updates**. Restart after updating.
+### Migration checks
 
-If **Get HACS** stops because Marketplace replaced HACS, you can leave the
-installer stopped. Marketplace still reads this project's `hacs.json` metadata.
-See [Home Assistant Marketplace](https://www.home-assistant.io/integrations/marketplace/)
-and [migration from HACS](https://contributors.home-assistant.io/marketplace/how-it-works/).
+- **Move is missing.** After a restart, check that 0.4.1 is loaded and the entry is enabled. Choose **Add integration → Neewer BLE Lights Extended** (German **Integration hinzufügen → Neewer BLE Lights Extended → Übernehmen**). Only installations marked by this Extended release qualify. Other forks are unaffected.
+- **The light is offline or in conflict.** Check power and Bluetooth range. Close the Neewer app. Keep both packages and all entries in place, check the logs and restore the backup if needed. Avoid deleting and rediscovering the light.
+- **After moving.** Check custom names, presets, the Live Brightness card and a saved device action. Check reload actions for a hard-coded configuration entry ID, change templates such as `integration_entities('neewer_ble')` to `integration_entities('neewer_ble_extended')` and update any cards filtering by platform. The Marketplace update entity also changes.
+- **Rollback.** A failed move tries to return ownership to Legacy. Confirm that the original light works before removing any empty beta entry. After a successful move, use [Return to Legacy](../README.md#migration) while both packages are installed. Removing the disabled Legacy entry permanently removes that option.
 
 ### Updating from a beta or an earlier release
 
 Make a backup before updating. In Marketplace, open **Neewer BLE Lights
-Extended**. From the repository menu choose **Install another version**,
+Extended (Legacy)**. From the repository menu choose **Install another version**,
 select the latest stable release and restart. If the version is missing, refresh the repository
 information from that menu. To stay on stable releases, turn off the
 repository's **Pre-release** switch if you enabled it. See

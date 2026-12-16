@@ -1,13 +1,18 @@
 # Neewer BLE Lights Extended has moved
 
-**[Go to Konermann/neewer-ble-extended →](https://github.com/Konermann/neewer-ble-extended)**
+**[Go to Neewer BLE Lights Extended →](https://github.com/Konermann/neewer-ble-extended)** for installation, updates and [support](https://github.com/Konermann/neewer-ble-extended/issues).
 
-New releases, documentation and [issue reports](https://github.com/Konermann/neewer-ble-extended/issues) live in the new repository. This repository keeps the original `neewer_ble` package available for upgrades.
+## Migration
 
-## Already using Extended?
+Already using Extended? **Keep the existing integration and its lights installed.** You can stay on [0.4.1 (Legacy)](https://github.com/Konermann/neewer-ble-homeassistant/releases/tag/0.4.1) while the new integration is in beta. The move requires **Home Assistant 2026.12.2 or newer**.
 
-**Keep your existing integration installed.** Back up Home Assistant, update this package to [0.4.1 (Legacy)](https://github.com/Konermann/neewer-ble-homeassistant/releases/tag/0.4.1) and restart. You can stay on 0.4.1 while the new integration is in beta.
+1. Back up Home Assistant. Update this installation to **0.4.1**, restart and check that your lights are available under **Neewer BLE Lights Extended (Legacy)**.
+2. [Open the new integration in Marketplace](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Konermann&repository=neewer-ble-extended&category=integration). Enable **Pre-release**, install **0.5.0b1** alongside Legacy and restart.
+3. Go to **Settings → Devices & services → Add integration → Neewer BLE Lights Extended**. Choose **Move** (**Übernehmen**) for the lamp and confirm. Repeat for each light. Use **Add integration** even if a discovery notification appears.
+4. Restart and check your lights, presets and a saved automation. **Device and entity IDs stay the same.** Leave the disabled Legacy entries in place while testing.
 
-To move your lights to `neewer_ble_extended`, follow the [migration guide](https://github.com/Konermann/neewer-ble-extended#migration). The migration keeps device and entity IDs. Leave the disabled Legacy entry in place while testing so you can undo the move.
+The new configuration entry has a different ID. Update any direct references to it or to the `neewer_ble` domain. [Migration checks and troubleshooting](docs/guide.md#migration-checks)
+
+**To undo the move**, use **Add integration → Neewer BLE Lights Extended → Return to Legacy** (**Zurück zu Legacy**) and confirm. Keep both packages installed until the light works again. Deleting the beta entry directly can remove your entities.
 
 [Legacy guide](docs/guide.md) · [MIT license](LICENSE)
