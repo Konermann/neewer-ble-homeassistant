@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.translation import async_get_translations
 
 from .const import CONF_PRESET_SLOT, CONF_PRESETS, DOMAIN, PRESET_SLOTS
 from .device import NeewerLightDevice
@@ -158,7 +159,14 @@ class NeewerBenchmarkButton(NeewerEntityMixin, ButtonEntity):
     async def async_press(self) -> None:
         """Run a BLE benchmark and show the result."""
         benchmark = await self._device.async_benchmark()
-        benchmark_text = json.dumps(benchmark, indent=2, sort_keys=True)
+        messages = await async_get_translations(
+            self.hass, self.hass.config.language, "common", [DOMAIN]
+        )
+        benchmark["recommendations"] = [
+            messages.get(f"component.{DOMAIN}.common.benchmark_{key}", key)
+            for key in benchmark["recommendations"]
+        ]
+        benchmark_text = json.dumps(benchmark, indent=2, ensure_ascii=False)
 
         persistent_notification.async_create(
             self.hass,

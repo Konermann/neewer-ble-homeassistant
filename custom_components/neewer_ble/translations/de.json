@@ -68,6 +68,15 @@
       "default_color_temp_out_of_range": "Die Standardfarbtemperatur muss im eingestellten Bereich liegen."
     }
   },
+  "common": {
+    "benchmark_connection": "Prüfe die Stromversorgung, die Bluetooth-Reichweite und ob eine andere App verbunden ist.",
+    "benchmark_weak_signal": "Schwaches Bluetooth-Signal. Lass die Verbindung offen oder stelle einen Bluetooth-Proxy näher an die Leuchte.",
+    "benchmark_no_reply": "Kein gültiger Betriebszustand empfangen. Unter power_attempts siehst du, welcher Schritt fehlgeschlagen ist. Die Steuerung kann trotzdem funktionieren.",
+    "benchmark_fallback": "Die Standardabfrage funktioniert. Die Steuerung verwendet weiterhin Infinity.",
+    "benchmark_paused": "Setze die Bluetooth-Steuerung vor dem Test fort.",
+    "benchmark_interrupted": "Eine andere Aktion hat den Test unterbrochen. Wiederhole ihn, wenn die Leuchte nicht bedient wird.",
+    "benchmark_success": "Die Leuchte hat ihren Betriebszustand zurückgemeldet."
+  },
   "exceptions": {
     "empty_preset": {
       "message": "Dieser Speicherplatz ist leer. Speichere zuerst eine Voreinstellung."

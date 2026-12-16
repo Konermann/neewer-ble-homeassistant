@@ -505,7 +505,9 @@ class NeewerBLEConnection:
             else bool(self._last_error),
             "last_timing": self._last_timing,
             "last_query": self.last_query,
-            "timing_stats": self._timing_stats,
+            "timing_stats": {
+                key: stats.copy() for key, stats in self._timing_stats.items()
+            },
             "adaptive": {
                 "inter_command_delay_ms": round(
                     self._adaptive_command_delay * 1000,

@@ -1039,35 +1039,54 @@ class NeewerLightDevice:
 
     async def async_benchmark(self) -> dict[str, Any]:
         """Run a lightweight BLE benchmark without changing light output."""
-        total_started_at = time.perf_counter()
+        started = time.perf_counter()
+        revision = self._revision
+        async with self._actions:
+            self._cancel_idle()
+            warm = self.is_connected
+            connect_start = time.perf_counter()
+            connected = (
+                not self._closed
+                and not self._paused
+                and revision == self._revision
+                and await self._connection.connect()
+            )
+            connect_ms = _elapsed_ms(connect_start)
+            power_status = query_ms = None
+            attempts = []
+            try:
+                if connected and revision == self._revision:
+                    query_start = time.perf_counter()
+                    power_status = await self.async_get_power_status()
+                    query_ms = _elapsed_ms(query_start)
+                    attempts = self._power_attempts
+                    if revision == self._revision:
+                        self._record_poll_result(power_status is not None)
+            finally:
+                self._schedule_idle()
 
-        warm = self.is_connected
-        connect_started_at = time.perf_counter()
-        connected = await self.connect(sync_state=False)
-        connect_ms = _elapsed_ms(connect_started_at)
-
-        power_status = None
-        query_ms = None
-        if connected:
-            query_started_at = time.perf_counter()
-            power_status = await self.async_get_power_status()
-            query_ms = _elapsed_ms(query_started_at)
-            self._record_poll_result(power_status is not None)
-
-        return {
-            "connected": connected,
-            "connection_start": "warm" if warm else "cold",
-            "connect_ms": connect_ms,
-            "power_status": power_status,
-            "power_query_ms": query_ms,
-            "total_ms": _elapsed_ms(total_started_at),
-            "adaptive": self.adaptive_performance,
-            "recommendations": self._benchmark_recommendations(
-                connected,
-                power_status is not None,
-            ),
-            "connection": self._connection.diagnostic_dump(),
-        }
+            diagnostics = self._connection.diagnostic_dump()
+            return {
+                "connected": connected and self.is_connected,
+                "connection_start": "warm" if warm else "cold",
+                "connect_ms": connect_ms,
+                "power_status": power_status,
+                "power_query_ms": query_ms,
+                "power_attempts": attempts,
+                "total_ms": _elapsed_ms(started),
+                "control_writes": {
+                    "successes": diagnostics["adaptive"]["write_successes"],
+                    "failures": diagnostics["adaptive"]["write_failures"],
+                    "timing": diagnostics["timing_stats"].get("write"),
+                },
+                "adaptive": self.adaptive_performance,
+                "recommendations": self._benchmark_recommendations(
+                    connected and self.is_connected,
+                    power_status is not None,
+                    revision != self._revision,
+                ),
+                "connection": diagnostics,
+            }
 
     def _apply_power_status(self, power_status: bool) -> None:
         # Soft off leaves the lamp powered. A power-only response cannot
@@ -1146,31 +1165,23 @@ class NeewerLightDevice:
         return round(max(0.0, self._poll_backoff_until - time.monotonic()), 1)
 
     def _benchmark_recommendations(
-        self,
-        connected: bool,
-        query_success: bool,
+        self, connected: bool, query_success: bool, interrupted: bool
     ) -> list[str]:
-        """Return concise benchmark guidance."""
-        recommendations: list[str] = []
+        """Return message keys for translation by the notification button."""
+        if interrupted:
+            return ["interrupted"]
+        if self.paused:
+            return ["paused"]
         if not connected:
-            recommendations.append(
-                "Connection failed. Check range, power, and whether another app is connected."
-            )
+            return ["connection"]
+        tips = []
         if self.rssi is not None and self.rssi < -85:
-            recommendations.append(
-                "Bluetooth signal is weak; keeping the connection open matters more "
-                "than reconnecting."
-            )
-        if connected and not query_success:
-            recommendations.append(
-                "Status queries are timing out; normal light control will avoid "
-                "recurring status polls."
-            )
-
-        if not recommendations:
-            recommendations.append("Connection timing looks healthy.")
-
-        return recommendations
+            tips.append("weak_signal")
+        if not query_success:
+            tips.append("no_reply")
+        elif self.uses_infinity_protocol and self._preferred_power == "standard":
+            tips.append("fallback")
+        return tips or ["success"]
 
     def _get_hardware_mac_macos(self) -> str | None:
         """Get hardware MAC address on macOS using system_profiler."""

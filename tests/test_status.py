@@ -44,6 +44,36 @@ class StatusTest(unittest.IsolatedAsyncioTestCase):
     def opcodes(self):
         return [f[1] for f in self.client.frames]
 
+    async def test_warm_benchmark_separates_read_stages_from_real_writes(self):
+        self.replies[0x8E] = [OFF]
+        report = await self.d.async_benchmark()
+        self.assertEqual(self.opcodes(), [0x8E])
+        self.assertEqual(report["connection_start"], "warm")
+        self.assertIs(report["power_status"], False)
+        self.assertIsNone(self.d.is_on)
+        self.assertIsNone(report["control_writes"]["timing"])
+        self.assertEqual(report["control_writes"]["successes"], 0)
+        (attempt,) = report["power_attempts"]
+        self.assertEqual(attempt["mode_code"], 1)
+        for field in ("subscribe_ms", "request_write_ms", "reply_wait_ms"):
+            self.assertGreaterEqual(attempt[field], 0)
+        await self.d.turn_on(45)
+        after = await self.d.async_benchmark()
+        self.assertEqual(after["control_writes"]["successes"], 1)
+        self.assertEqual(after["control_writes"]["timing"]["count"], 1)
+        self.assertNotIn("write", report["connection"]["timing_stats"])
+        self.assertTrue(self.d.is_on)
+        self.assertEqual(self.d.brightness, 45)
+
+    async def test_user_action_preempts_benchmark_without_backoff(self):
+        task = asyncio.create_task(self.d.async_benchmark())
+        await self.client.ready.wait()
+        await asyncio.wait_for(self.d.turn_on(50), 0.4)
+        report = await task
+        self.assertEqual(report["recommendations"], ["interrupted"])
+        self.assertEqual(report["adaptive"]["poll_failures"], 0)
+        self.assertTrue(self.d.is_on)
+
     async def test_only_matching_power_and_channel_notifications_sync(self):
         self.replies[0x8E] = [
             DIRECT,

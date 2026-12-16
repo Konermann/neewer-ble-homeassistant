@@ -263,8 +263,14 @@ from reconnecting. Close the other app before turning pause off. The regular
   Both omit device names, addresses, raw BLE frames and error details.
 - **BLE Benchmark** indicates whether it reused an open connection (warm) or
   opened a new one (cold). It queries power without changing the light.
-  The most recent write timing includes queue wait and time to first submitted
-  frame. Compare those values under similar conditions.
+  `power_attempts` shows each protocol, subscription time, request write time
+  and reply wait. A timeout includes its stage. Rejected notifications show
+  a reason, length and opcode without the raw bytes or Bluetooth address.
+  `power_status: null` means no verified reply. It does not mean off.
+- `control_writes` summarizes actual control attempts since setup. Timing is
+  empty until you send a command. `connection.first_write_ms` includes the
+  queue wait up to the first submitted frame of the last control operation.
+  `total_ms` measures the benchmark itself, including any fallback read.
 
 ### Color temperature looks wrong
 

@@ -68,6 +68,15 @@
       "default_color_temp_out_of_range": "The default color temperature must be within the configured range."
     }
   },
+  "common": {
+    "benchmark_connection": "Check power, Bluetooth range and whether another app is connected.",
+    "benchmark_weak_signal": "Weak Bluetooth signal. Keep the connection open or move a Bluetooth proxy closer.",
+    "benchmark_no_reply": "No valid power reply. Check power_attempts for the failed step. Light control can still work.",
+    "benchmark_fallback": "The standard power read works. The light still uses Infinity for control.",
+    "benchmark_paused": "Resume Bluetooth control before testing.",
+    "benchmark_interrupted": "Another action interrupted the test. Retry while the light is idle.",
+    "benchmark_success": "The light returned a valid power status."
+  },
   "exceptions": {
     "empty_preset": {
       "message": "This slot is empty. Save a preset first."

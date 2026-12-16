@@ -152,6 +152,24 @@ class HomeAssistantTest(unittest.IsolatedAsyncioTestCase):
             )
         await hass.config_entries.async_unload(self.entry.entry_id)
 
+    async def test_benchmark_recommendations_use_home_assistant_language(self):
+        hass = self.hass
+        hass.config.language = "de"
+        await hass.config_entries.async_add(self.entry)
+        button = next(
+            e
+            for e in hass.states.async_entity_ids("button")
+            if e.endswith(("bluetooth_leistungstest", "ble_benchmark"))
+        )
+        with patch(
+            "custom_components.neewer_ble.button.persistent_notification.async_create"
+        ) as create:
+            await hass.services.async_call(
+                "button", "press", {"entity_id": button}, blocking=True
+            )
+            self.assertIn("Setze die Bluetooth-Steuerung", create.call_args.args[1])
+        await hass.config_entries.async_unload(self.entry.entry_id)
+
     async def test_unavailable_setup(self):
         self.resolve.return_value = None
         with self.assertRaises(ConfigEntryNotReady):
