@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 from homeassistant.components.bluetooth import (
     BluetoothScanningMode,
@@ -16,6 +17,7 @@ from homeassistant.const import CONF_ADDRESS, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.typing import ConfigType
 
 from .const import (
     CONF_ADVERTISED_NAME,
@@ -65,6 +67,28 @@ PLATFORMS: list[Platform] = [
     Platform.NUMBER,
     Platform.SELECT,
 ]
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Offer the live slider once per frontend, independently of lamp reloads."""
+    if "frontend" not in hass.config.components or not hasattr(
+        hass.http, "async_register_static_paths"
+    ):
+        return True
+
+    from homeassistant.components.frontend import add_extra_js_url
+    from homeassistant.components.http import StaticPathConfig
+
+    path = Path(__file__).with_name("neewer-live-brightness.js")
+    url = f"/{DOMAIN}/{path.name}"
+    try:
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(url, str(path), False)]
+        )
+        add_extra_js_url(hass, url)
+    except (OSError, RuntimeError, ValueError):
+        _LOGGER.exception("Could not register the optional Neewer brightness card")
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

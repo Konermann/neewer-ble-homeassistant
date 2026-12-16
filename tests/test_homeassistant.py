@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from importlib.util import find_spec
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 if find_spec("homeassistant") is None:
     raise unittest.SkipTest("Install requirements-test.txt for Home Assistant tests")
@@ -75,6 +75,21 @@ class HomeAssistantTest(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self):
         await self.hass.async_stop(force=True)
+
+    async def test_live_card_registers_only_its_bundled_script(self):
+        hass = self.hass
+        hass.http = SimpleNamespace(async_register_static_paths=AsyncMock())
+        with patch("homeassistant.components.frontend.add_extra_js_url") as register:
+            self.assertTrue(await integration.async_setup(hass, {}))
+            register.assert_not_called()
+            hass.config.components.add("frontend")
+            self.assertTrue(await integration.async_setup(hass, {}))
+            url = "/neewer_ble/neewer-live-brightness.js"
+            register.assert_called_once_with(hass, url)
+            (path,) = hass.http.async_register_static_paths.await_args.args[0]
+            self.assertEqual(path.url_path, url)
+            self.assertTrue(path.path.endswith(url))
+            self.assertFalse(path.cache_headers)
 
     async def test_passive_availability_and_unsubscribe(self):
         await self.hass.config_entries.async_add(self.entry)

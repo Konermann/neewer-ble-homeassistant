@@ -25,6 +25,7 @@ jobs:
       - run: python -m pip install -r requirements-test.txt ruff==0.17.7
       - run: ruff check custom_components tests && ruff format --check custom_components tests
       - run: python -m unittest discover -s tests -v
+      - run: node --test tests/live-brightness.test.mjs
       - name: Match release tag to integration version
         if: github.ref_type == 'tag'
         run: |

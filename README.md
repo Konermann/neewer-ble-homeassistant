@@ -154,6 +154,30 @@ partly succeeds, power may show as unknown. Use **Refresh state** to read it aga
 Writes use BLE without a response, so a successful submission cannot confirm
 that the lamp physically changed.
 
+### Live brightness while dragging
+
+The [built-in light slider](https://github.com/home-assistant/frontend/blob/20261125.4/src/components/ha-control-slider.ts#L222-L239)
+sends its final value when you release it. For live dimming, use the optional
+**Neewer Live Brightness** card. The integration registers it with the Home
+Assistant frontend on startup on versions supporting asynchronous static paths
+(2024.7 and newer). It leaves existing dashboards unchanged.
+
+1. Restart Home Assistant after updating, then reload the browser or app.
+2. Edit a dashboard, choose **Add card** and search for **Neewer Live Brightness**.
+   Check the light entity in the code editor, especially if you have multiple lamps.
+   You can also add a manual card with the following YAML, substituting your light ID.
+
+```yaml
+type: custom:neewer-live-brightness
+entity: light.neewer
+```
+
+Drag slowly to see the light change before you lift your finger. The card sends
+1–100% brightness through `light.turn_on` at roughly 100 ms intervals during
+a drag. If Bluetooth is busy, only the newest waiting value is kept. Releasing
+the slider submits the final level as soon as the current call finishes.
+Use the normal power control for off. Moving the slider on an off light turns it on.
+
 ### Studio controls
 
 - **Preset slot** selects one of three slots for this light. **Save preset**

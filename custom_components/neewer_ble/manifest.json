@@ -1,6 +1,10 @@
 {
   "domain": "neewer_ble",
   "name": "Neewer BLE Lights Extended",
+  "after_dependencies": [
+    "frontend",
+    "http"
+  ],
   "bluetooth": [
     {
       "local_name": "NEEWER*"
