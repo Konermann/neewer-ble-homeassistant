@@ -250,8 +250,6 @@ class NeewerRuntimeNumber(NeewerEntityMixin, NumberEntity):
         if not success:
             raise HomeAssistantError(f"Failed to update {self._attr_name}")
 
-        self._device.notify_update_callbacks()
-
 
 class NeewerOptionNumber(NeewerEntityMixin, NumberEntity):
     """Number entity that updates a config entry option."""

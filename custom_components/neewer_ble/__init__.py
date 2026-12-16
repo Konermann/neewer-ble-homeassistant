@@ -165,7 +165,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unload_ok:
         # Disconnect and clean up
         device: NeewerLightDevice = hass.data[DOMAIN].pop(entry.entry_id)
-        await device.disconnect()
+        await device.close()
 
     return unload_ok
 

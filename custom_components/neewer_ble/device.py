@@ -8,6 +8,7 @@ import platform
 import subprocess
 import time
 from collections.abc import Callable
+from dataclasses import dataclass, replace
 from typing import Any
 
 from bleak import BleakScanner
@@ -29,6 +30,27 @@ _LOGGER = logging.getLogger(__name__)
 CONNECT_STATE_SYNC_TIMEOUT = 0.75
 
 
+@dataclass
+class _State:
+    brightness: int
+    color_temp: int
+    is_on: bool | None = None
+    hue: int = 0
+    saturation: int = 100
+    green_magenta: int = 0
+    effect_speed: int = 5
+    effect_strength: int = 5
+    color_mode: str = "cct"
+    effect: str | None = None
+
+
+@dataclass
+class _Request:
+    kind: str
+    changes: dict[str, Any]
+    result: asyncio.Future[bool]
+
+
 class NeewerLightDevice:
     """Represents a Neewer BLE light device."""
 
@@ -39,11 +61,15 @@ class NeewerLightDevice:
         default_brightness: int = 100,
         default_color_temp: int | None = None,
         power_off_with_brightness_zero: bool = False,
+        resolve: Callable[[], BLEDevice | None] | None = None,
+        paused: bool = False,
+        idle_seconds: int = 0,
     ) -> None:
         """Initialize the Neewer light device."""
         self._connection = NeewerBLEConnection(
             ble_device,
             ble_device.name or "Unknown Neewer Light",
+            resolve,
         )
         self._address = ble_device.address
         self._name = ble_device.name or "Unknown Neewer Light"
@@ -57,16 +83,19 @@ class NeewerLightDevice:
         self._default_color_temp = default_color_temp
         self._power_off_with_brightness_zero = power_off_with_brightness_zero
 
-        self._is_on: bool | None = None
-        self._brightness = default_brightness
-        self._color_temp = self._protocol.normalize_kelvin(default_color_temp)
-        self._hue = 0
-        self._saturation = 100
-        self._green_magenta = 0
-        self._effect_speed = 5
-        self._effect_strength = 5
-        self._color_mode = "cct"
-        self._effect: str | None = None
+        self._state = _State(default_brightness, default_color_temp)
+        self._normalize(self._state)
+        self._has_settings = False
+        self._actions = asyncio.Lock()
+        self._revision = 0
+        self._coalesced = 0
+        self._pending: _Request | None = None
+        self._closed = False
+        self._paused = paused
+        self._idle_seconds = idle_seconds
+        self._idle_handle: asyncio.TimerHandle | None = None
+        self._idle_task: asyncio.Task | None = None
+        self._mac_retry_at = 0.0
         self._last_poll_success = False
         self._poll_failures = 0
         self._poll_backoff_until = 0.0
@@ -125,52 +154,52 @@ class NeewerLightDevice:
     @property
     def is_on(self) -> bool | None:
         """Return true if light is on."""
-        return self._is_on
+        return self._state.is_on
 
     @property
     def brightness(self) -> int:
         """Return brightness (0-100)."""
-        return self._brightness
+        return self._state.brightness
 
     @property
     def hue(self) -> int:
         """Return the cached hue."""
-        return self._hue
+        return self._state.hue
 
     @property
     def saturation(self) -> int:
         """Return the cached saturation."""
-        return self._saturation
+        return self._state.saturation
 
     @property
     def green_magenta(self) -> int:
         """Return cached CCT green/magenta compensation (-50..50)."""
-        return self._green_magenta
+        return self._state.green_magenta
 
     @property
     def effect_speed(self) -> int:
         """Return cached FX speed (1..10)."""
-        return self._effect_speed
+        return self._state.effect_speed
 
     @property
     def effect_strength(self) -> int:
         """Return cached FX strength (0..10)."""
-        return self._effect_strength
+        return self._state.effect_strength
 
     @property
     def color_mode(self) -> str:
         """Return the cached direct light color mode."""
-        return self._color_mode
+        return self._state.color_mode
 
     @property
     def color_temp_kelvin(self) -> int:
         """Return color temperature in Kelvin."""
-        return self._color_temp
+        return self._state.color_temp
 
     @property
     def effect(self) -> str | None:
         """Return the active cached FX effect."""
-        return self._effect
+        return self._state.effect
 
     @property
     def effect_list(self) -> list[str]:
@@ -193,7 +222,7 @@ class NeewerLightDevice:
     @property
     def connection_status(self) -> str:
         """Return a concise BLE connection status."""
-        return self._connection.connection_status
+        return "Paused" if self._paused else self._connection.connection_status
 
     @property
     def last_connection_operation(self) -> str | None:
@@ -203,7 +232,11 @@ class NeewerLightDevice:
     @property
     def last_connection_error(self) -> str | None:
         """Return the last BLE connection error."""
-        return self._connection.last_error
+        return (
+            "Bluetooth control is paused"
+            if self._paused
+            else self._connection.last_error
+        )
 
     @property
     def last_connection_timing(self) -> dict | None:
@@ -222,26 +255,88 @@ class NeewerLightDevice:
         """Update the cached BLE device details from Home Assistant."""
         self._connection.update_ble_device(ble_device, rssi)
 
-    async def connect(self, sync_state: bool = True) -> bool:
-        """Connect to the device."""
-        was_connected = self.is_connected
-        connected = await self._connection.connect()
-        if connected and sync_state and not was_connected:
-            await self.async_sync_state_after_connect()
+    def _interrupt(self) -> int:
+        """End the current group of slider updates and preempt optional reads."""
+        self._pending = None
+        self._revision += 1
+        self._connection.interrupt_query()
+        self._cancel_idle()
+        return self._revision
 
-        return connected
+    def _cancel_idle(self) -> None:
+        if self._idle_handle is not None:
+            self._idle_handle.cancel()
+            self._idle_handle = None
+
+    def _schedule_idle(self) -> None:
+        self._cancel_idle()
+        if self._idle_seconds and self.is_connected and not self._closed:
+            self._idle_handle = asyncio.get_running_loop().call_later(
+                self._idle_seconds, self._start_idle_disconnect, self._revision
+            )
+
+    def _start_idle_disconnect(self, revision: int) -> None:
+        self._idle_handle = None
+        self._idle_task = asyncio.create_task(self._disconnect_if_idle(revision))
+
+    async def _disconnect_if_idle(self, revision: int) -> None:
+        async with self._actions:
+            if revision == self._revision and not self._closed:
+                await self._connection.disconnect()
+
+    @property
+    def paused(self) -> bool:
+        return self._paused
+
+    async def configure_connection(self, paused: bool, idle_seconds: int) -> None:
+        """Apply connection preferences without reloading HA platforms."""
+        resume = self._paused and not paused
+        self._paused = paused
+        self._idle_seconds = idle_seconds
+        if paused:
+            await self.disconnect()
+        elif resume:
+            await self.connect()
+        else:
+            self._schedule_idle()
+        self.notify_update_callbacks()
+
+    async def connect(self, sync_state: bool = True, *, fresh: bool = False) -> bool:
+        """Connect and read state only while there is no newer user request."""
+        revision = self._interrupt()
+        async with self._actions:
+            if self._closed or self._paused:
+                return False
+            was_connected = self.is_connected
+            if fresh:
+                connected = await self._connection.reconnect()
+            else:
+                connected = await self._connection.connect()
+            if (
+                connected
+                and sync_state
+                and (fresh or not was_connected)
+                and revision == self._revision
+            ):
+                await self.async_sync_state_after_connect()
+            self._schedule_idle()
+            return self.is_connected
 
     async def disconnect(self) -> None:
-        """Disconnect from the device."""
-        await self._connection.disconnect()
+        self._interrupt()
+        async with self._actions:
+            self._cancel_idle()
+            await self._connection.disconnect()
+
+    async def close(self) -> None:
+        """Prevent queued work from reopening a device during unload."""
+        self._closed = True
+        await self.disconnect()
+        if self._idle_task is not None:
+            await self._idle_task
 
     async def reconnect(self) -> bool:
-        """Disconnect and establish a fresh BLE connection."""
-        connected = await self._connection.reconnect()
-        if connected:
-            await self.async_sync_state_after_connect()
-
-        return connected
+        return await self.connect(fresh=True)
 
     async def turn_on(
         self,
@@ -250,226 +345,189 @@ class NeewerLightDevice:
         hue: int | None = None,
         saturation: int | None = None,
     ) -> bool:
-        """Turn on the light with optional parameters."""
-        if brightness is not None:
-            self._brightness = max(0, min(100, brightness))
-
+        if brightness == 0:
+            return await self.turn_off()
+        if hue is not None:
+            return await self.set_rgb(
+                hue, self.saturation if saturation is None else saturation, brightness
+            )
         if color_temp_kelvin is not None:
-            self._color_temp = self._protocol.normalize_kelvin(color_temp_kelvin)
-            self._color_mode = "cct"
-
-        if self.supports_rgb and hue is not None:
-            self._hue = max(0, min(360, hue))
-            self._color_mode = "hs"
-            if saturation is not None:
-                self._saturation = max(0, min(100, saturation))
-
-            commands = self._power_on_commands(
-                self._protocol.build_hsi_command(
-                    self._hue,
-                    self._saturation,
-                    self._brightness,
-                )
+            return await self._submit(
+                "cct", brightness=brightness, color_temp=color_temp_kelvin
             )
-            success = await self._write_commands(commands)
-            self._set_on_if_success(success, True)
-            self._clear_effect_if_success(success)
-            return success
-
-        if self.is_cct_only:
-            try:
-                commands = [
-                    self._protocol.build_brightness_only_command(self._brightness),
-                    self._protocol.build_temp_only_command(self._color_temp),
-                ]
-                if self._is_on is not True:
-                    commands.insert(0, self._protocol.build_power_command(True))
-
-                self._color_mode = "cct"
-                success = await self._write_commands(commands)
-                self._set_on_if_success(success, True)
-                self._clear_effect_if_success(success)
-                return success
-            except Exception as err:
-                _LOGGER.error("Error in multi-command sequence: %s", err)
-                await self.disconnect()
-                return False
-
-        commands = self._power_on_commands(
-            self._protocol.build_cct_command(
-                self._brightness,
-                self._color_temp,
-                self._green_magenta,
-            )
-        )
-        self._color_mode = "cct"
-        success = await self._write_commands(commands)
-        self._set_on_if_success(success, True)
-        self._clear_effect_if_success(success)
-        return success
+        if brightness is not None:
+            return await self.set_brightness(brightness)
+        return await self._submit("on")
 
     async def turn_off(self) -> bool:
-        """Turn off the light using the configured off behavior."""
-        if self._power_off_with_brightness_zero:
-            if self.is_cct_only:
-                command = self._protocol.build_brightness_only_command(0)
-            else:
-                command = self._protocol.build_cct_command(
-                    0,
-                    self._color_temp,
-                    self._green_magenta,
-                )
-        else:
-            command = self._protocol.build_power_command(False)
-
-        success = await self._write_command(command)
-        self._set_on_if_success(success, False)
-        if success:
-            self._effect = None
-        return success
+        return await self._submit("off")
 
     async def set_brightness(self, brightness: int) -> bool:
-        """Set brightness (0-100)."""
-        self._brightness = max(0, min(100, brightness))
-
-        if self._brightness == 0:
+        if brightness <= 0:
             return await self.turn_off()
-
-        if self.is_cct_only:
-            command = self._protocol.build_brightness_only_command(self._brightness)
-        else:
-            command = self._protocol.build_cct_command(
-                self._brightness,
-                self._color_temp,
-                self._green_magenta,
-            )
-
-        self._color_mode = "cct"
-        commands = self._power_on_commands(command)
-        success = await self._write_commands(commands)
-        self._set_on_if_success(success, True)
-        self._clear_effect_if_success(success)
-        return success
+        return await self._submit("brightness", brightness=brightness)
 
     async def set_color_temp(self, kelvin: int) -> bool:
-        """Set color temperature in Kelvin."""
-        self._color_temp = self._protocol.normalize_kelvin(kelvin)
-        self._color_mode = "cct"
-
-        if self._is_on is False:
-            self._clear_effect_if_success(True)
-            return True
-
-        if self.is_cct_only:
-            command = self._protocol.build_temp_only_command(self._color_temp)
-        else:
-            command = self._protocol.build_cct_command(
-                self._brightness,
-                self._color_temp,
-                self._green_magenta,
-            )
-
-        success = await self._write_command(command)
-        self._clear_effect_if_success(success)
-        return success
+        return await self._submit("temperature", color_temp=kelvin)
 
     async def set_green_magenta(self, value: int) -> bool:
-        """Set CCT green/magenta compensation (-50..50)."""
-        self._green_magenta = max(-50, min(50, value))
-
-        if self._effect is not None:
-            return await self.set_effect(self._effect)
-
-        if self._is_on is False or self._color_mode != "cct":
-            return True
-
-        command = self._protocol.build_cct_command(
-            self._brightness,
-            self._color_temp,
-            self._green_magenta,
-        )
-        return await self._write_command(command)
+        return await self._submit("tint", green_magenta=value)
 
     async def set_rgb(
         self, hue: int, saturation: int, brightness: int | None = None
     ) -> bool:
-        """Set RGB color using HSI values."""
         if not self.supports_rgb:
-            _LOGGER.warning("Device %s does not support RGB", self._name)
             return False
-
-        self._hue = max(0, min(360, hue))
-        self._saturation = max(0, min(100, saturation))
-        self._color_mode = "hs"
-        if brightness is not None:
-            self._brightness = max(0, min(100, brightness))
-
-        commands = self._power_on_commands(
-            self._protocol.build_hsi_command(
-                self._hue,
-                self._saturation,
-                self._brightness,
-            )
+        if brightness == 0:
+            return await self.turn_off()
+        return await self._submit(
+            "hs", hue=hue, saturation=saturation, brightness=brightness
         )
-        success = await self._write_commands(commands)
-        self._set_on_if_success(success, True)
-        self._clear_effect_if_success(success)
-        return success
 
-    async def set_effect(
-        self,
-        effect: str,
-        brightness: int | None = None,
-    ) -> bool:
-        """Set a built-in FX/scene effect."""
-        if self.is_cct_only:
-            _LOGGER.warning("Device %s does not support FX effects", self._name)
+    async def set_effect(self, effect: str, brightness: int | None = None) -> bool:
+        if effect not in self.effect_list:
             return False
-
-        effect_id = effect_id_for_name(self.light_type, effect)
-        if effect_id is None:
-            _LOGGER.warning("Device %s does not support effect %s", self._name, effect)
-            return False
-
-        if brightness is not None:
-            self._brightness = max(0, min(100, brightness))
-
-        commands = self._protocol.build_effect_commands(
-            effect_id,
-            self._brightness,
-            self._color_temp,
-            self._hue,
-            self._saturation,
-            self._green_magenta,
-            self._effect_speed,
-            self._effect_strength,
-        )
-        if not self.uses_infinity_protocol and self._is_on is not True:
-            commands.insert(0, self._protocol.build_power_command(True))
-
-        success = await self._write_commands(commands)
-        self._set_on_if_success(success, True)
-        if success:
-            self._effect = effect
-        return success
+        if brightness == 0:
+            return await self.turn_off()
+        return await self._submit("effect", effect=effect, brightness=brightness)
 
     async def set_effect_speed(self, value: int) -> bool:
-        """Set the cached FX speed and resend the active effect."""
-        self._effect_speed = max(1, min(10, value))
-
-        if self._effect is None:
-            return True
-
-        return await self.set_effect(self._effect)
+        return await self._submit("tuning", effect_speed=value)
 
     async def set_effect_strength(self, value: int) -> bool:
-        """Set the cached FX strength and resend the active effect."""
-        self._effect_strength = max(0, min(10, value))
+        return await self._submit("tuning", effect_strength=value)
 
-        if self._effect is None:
-            return True
+    async def _submit(self, kind: str, **fields: Any) -> bool:
+        """Merge compatible waiting slider requests and share the actual write result."""
+        if self._closed or self._paused:
+            return False
+        changes = {key: value for key, value in fields.items() if value is not None}
+        pending = self._pending
+        if pending and (
+            (kind == pending.kind and kind not in ("on", "off", "effect"))
+            or {kind, pending.kind} == {"cct", "brightness"}
+        ):
+            if kind == "cct":
+                pending.kind = "cct"
+            pending.changes.update(changes)
+            self._coalesced += 1
+            return await asyncio.shield(pending.result)
 
-        return await self.set_effect(self._effect)
+        self._interrupt()
+        queued_at = time.perf_counter()
+        request = self._pending = _Request(
+            kind, changes, asyncio.get_running_loop().create_future()
+        )
+        try:
+            async with self._actions:
+                if self._pending is request:
+                    self._pending = None
+                if self._closed or self._paused:
+                    return False
+                self._cancel_idle()
+                try:
+                    result = await self._apply(request.kind, changes, queued_at)
+                    request.result.set_result(result)
+                    return result
+                finally:
+                    self._schedule_idle()
+        finally:
+            if self._pending is request:
+                self._pending = None
+            if not request.result.done():
+                request.result.set_result(False)
+
+    def _normalize(self, state: _State) -> None:
+        state.brightness = max(1, min(100, state.brightness))
+        state.color_temp = self._protocol.normalize_kelvin(state.color_temp)
+        state.hue = max(0, min(360, state.hue))
+        state.saturation = max(0, min(100, state.saturation))
+        state.green_magenta = max(-50, min(50, state.green_magenta))
+        state.effect_speed = max(1, min(10, state.effect_speed))
+        state.effect_strength = max(0, min(10, state.effect_strength))
+
+    async def _apply(
+        self, kind: str, changes: dict[str, Any], queued_at: float
+    ) -> bool:
+        # Decide whether to send wake *after* all preceding power changes.
+        state = replace(self._state, **changes)
+        self._normalize(state)
+        if kind in ("cct", "temperature", "hs"):
+            state.color_mode = "hs" if kind == "hs" else "cct"
+            state.effect = None
+        if kind == "off":
+            state.is_on = False
+            state.effect = None
+        elif kind not in ("tuning", "tint", "temperature"):
+            state.is_on = True
+        local_only = (
+            (kind == "tuning" and not state.effect)
+            or (kind == "tint" and not state.effect and state.color_mode != "cct")
+            or (kind in ("temperature", "tint", "tuning") and state.is_on is False)
+        )
+        if not local_only:
+            if not await self._prepare_mac():
+                return False
+            commands = self._commands(kind, state)
+            try:
+                success = await self._connection.write_commands(commands, queued_at)
+            except asyncio.CancelledError:
+                self._state.is_on = None
+                self.notify_update_callbacks()
+                raise
+            if not success:
+                if self._connection.sent_count:
+                    self._state.is_on = None
+                self.notify_update_callbacks()
+                return False
+        self._state = state
+        self._has_settings = True
+        self.notify_update_callbacks()
+        return True
+
+    def _commands(self, kind: str, state: _State) -> list[list[int]]:
+        p = self._protocol
+        if kind == "off":
+            if not self._power_off_with_brightness_zero:
+                return [p.build_power_command(False)]
+            if self.is_cct_only:
+                return [p.build_brightness_only_command(0)]
+            return [p.build_cct_command(0, state.color_temp, state.green_magenta)]
+
+        if state.effect:
+            effect_id = effect_id_for_name(self.light_type, state.effect)
+            assert effect_id is not None
+            commands = p.build_effect_commands(
+                effect_id,
+                state.brightness,
+                state.color_temp,
+                state.hue,
+                state.saturation,
+                state.green_magenta,
+                state.effect_speed,
+                state.effect_strength,
+            )
+            if self.uses_infinity_protocol:
+                return commands
+        elif state.color_mode == "hs":
+            commands = [
+                p.build_hsi_command(state.hue, state.saturation, state.brightness)
+            ]
+        elif self.is_cct_only:
+            commands = []
+            if kind != "temperature":
+                commands.append(p.build_brightness_only_command(state.brightness))
+            if kind != "brightness" or self.is_on is not True:
+                commands.append(p.build_temp_only_command(state.color_temp))
+        else:
+            commands = [
+                p.build_cct_command(
+                    state.brightness, state.color_temp, state.green_magenta
+                )
+            ]
+        if state.is_on is True and (self.is_on is not True or not self.is_connected):
+            commands.insert(0, p.build_power_command(True))
+        return commands
 
     async def async_get_power_status(self, timeout: float | None = None) -> bool | None:
         """Query the device power status."""
@@ -539,6 +597,7 @@ class NeewerLightDevice:
     async def async_update(self) -> bool:
         """Manually query the device for current state."""
         try:
+            revision = self._revision
             backoff_remaining = self._poll_backoff_remaining()
             if backoff_remaining > 0:
                 self._last_poll_success = False
@@ -556,17 +615,21 @@ class NeewerLightDevice:
                 return False
 
             power_status = await self.async_get_power_status()
+            if revision != self._revision or not self.is_connected:
+                return False
             if power_status is not None:
-                self._is_on = power_status
+                self._state.is_on = power_status
                 self._last_poll_success = True
                 self._record_poll_result(True)
-                _LOGGER.debug("Updated state for %s: is_on=%s", self._name, self._is_on)
+                _LOGGER.debug(
+                    "Updated state for %s: is_on=%s", self._name, self._state.is_on
+                )
                 return True
 
             self._last_poll_success = False
             self._record_poll_result(False)
             return False
-        except Exception as err:
+        except (OSError, ValueError) as err:
             _LOGGER.debug("Error polling %s: %s", self._name, err)
             self._last_poll_success = False
             self._record_poll_result(False)
@@ -574,17 +637,32 @@ class NeewerLightDevice:
 
     async def async_sync_state_after_connect(self) -> bool:
         """Try once to sync power and color state after a new BLE connection."""
+        if self._poll_backoff_remaining() or self._pending is not None:
+            return False
+        revision, generation = self._revision, self._connection.generation
+
+        def stale():
+            return (
+                revision != self._revision
+                or generation != self._connection.generation
+                or not self.is_connected
+            )
+
         power_status = await self.async_get_power_status(
             timeout=CONNECT_STATE_SYNC_TIMEOUT
         )
 
+        if stale():
+            return False
         channel_status = await self.async_get_channel_status(
             timeout=CONNECT_STATE_SYNC_TIMEOUT
         )
+        if stale():
+            return False
         synced = False
 
         if power_status is not None:
-            self._is_on = power_status
+            self._state.is_on = power_status
             synced = True
 
         if channel_status is not None:
@@ -617,8 +695,9 @@ class NeewerLightDevice:
     def diagnostic_dump(self) -> dict[str, Any]:
         """Return diagnostic details for troubleshooting."""
         return {
-            "name": self.name,
-            "address": self.address,
+            "coalesced_updates": self._coalesced,
+            "paused": self._paused,
+            "idle_seconds": self._idle_seconds,
             "model": {
                 "name": self.model_name,
                 "supports_rgb": self.supports_rgb,
@@ -673,6 +752,7 @@ class NeewerLightDevice:
         """Run a lightweight BLE benchmark without changing light output."""
         total_started_at = time.perf_counter()
 
+        warm = self.is_connected
         connect_started_at = time.perf_counter()
         connected = await self.connect(sync_state=False)
         connect_ms = _elapsed_ms(connect_started_at)
@@ -687,6 +767,7 @@ class NeewerLightDevice:
 
         return {
             "connected": connected,
+            "connection_start": "warm" if warm else "cold",
             "connect_ms": connect_ms,
             "power_status": power_status,
             "power_query_ms": query_ms,
@@ -699,73 +780,38 @@ class NeewerLightDevice:
             "connection": self._connection.diagnostic_dump(),
         }
 
-    async def _write_command(self, command: list[int], keep_connected: bool = True) -> bool:
-        """Write a single command."""
-        return await self._write_commands([command], keep_connected=keep_connected)
-
-    async def _write_commands(
-        self,
-        commands: list[list[int]],
-        delay: float | None = None,
-        keep_connected: bool = True,
-    ) -> bool:
-        """Write one or more commands."""
-        return await self._connection.write_commands(commands, delay, keep_connected)
-
-    def _power_on_commands(self, command: list[int]) -> list[list[int]]:
-        """Return command sequence, including power-on only when needed."""
-        if self._is_on is True:
-            return [command]
-
-        return [self._protocol.build_power_command(True), command]
-
-    def _set_on_if_success(self, success: bool, is_on: bool) -> None:
-        """Update cached power state after a successful command."""
-        if success:
-            self._is_on = is_on
-
-    def _clear_effect_if_success(self, success: bool) -> None:
-        """Clear cached FX state after returning to a direct light mode."""
-        if success:
-            self._effect = None
-
     def _apply_synced_state(self, state: dict[str, Any]) -> None:
         """Apply parsed status data from the light without writing to it."""
         mode = state.get("mode")
 
-        if "brightness" in state:
-            self._brightness = max(0, min(100, int(state["brightness"])))
-
-        if "color_temp" in state:
-            self._color_temp = self._protocol.normalize_kelvin(int(state["color_temp"]))
-
-        if "hue" in state:
-            self._hue = max(0, min(360, int(state["hue"])))
-
-        if "saturation" in state:
-            self._saturation = max(0, min(100, int(state["saturation"])))
-
-        if "green_magenta" in state:
-            self._green_magenta = max(-50, min(50, int(state["green_magenta"])))
-
-        if "effect_speed" in state:
-            self._effect_speed = max(1, min(10, int(state["effect_speed"])))
-
-        if "effect_strength" in state:
-            self._effect_strength = max(0, min(10, int(state["effect_strength"])))
-
-        if mode == "power" and "is_on" in state:
-            self._is_on = bool(state["is_on"])
-        elif mode == "cct":
-            self._color_mode = "cct"
-            self._effect = None
-        elif mode == "hs":
-            self._color_mode = "hs"
-            self._effect = None
+        changes = {
+            key: state[key]
+            for key in (
+                "brightness",
+                "color_temp",
+                "hue",
+                "saturation",
+                "green_magenta",
+                "effect_speed",
+                "effect_strength",
+            )
+            if key in state
+        }
+        if changes.get("brightness") == 0:
+            changes.pop("brightness")
+            if self._power_off_with_brightness_zero:
+                changes["is_on"] = False
+        if mode == "power":
+            changes["is_on"] = state["is_on"]
+        elif mode in ("cct", "hs"):
+            changes.update(color_mode=mode if self.supports_rgb else "cct", effect=None)
         elif mode == "effect":
-            effect_id = state.get("effect_id")
-            if effect_id is not None:
-                self._effect = effect_name_for_id(self.light_type, int(effect_id))
+            effect = effect_name_for_id(self.light_type, state["effect_id"])
+            changes["effect"] = effect if effect in self.effect_list else None
+        self._state = replace(self._state, **changes)
+        self._normalize(self._state)
+        if mode != "power":
+            self._has_settings = True
 
     def _record_poll_result(self, success: bool) -> None:
         """Update adaptive polling state from a status-query result."""
@@ -825,6 +871,7 @@ class NeewerLightDevice:
         try:
             result = subprocess.run(
                 ["system_profiler", "SPBluetoothDataType"],
+                check=True,
                 capture_output=True,
                 text=True,
                 timeout=10,
@@ -832,7 +879,9 @@ class NeewerLightDevice:
             output = result.stdout
             name_offset = output.find(self._name)
             if name_offset == -1:
-                _LOGGER.debug("Device %s not found in system_profiler output", self._name)
+                _LOGGER.debug(
+                    "Device %s not found in system_profiler output", self._name
+                )
                 return None
 
             address_offset = output.find("Address:", name_offset)
@@ -844,7 +893,7 @@ class NeewerLightDevice:
             mac_str = output[mac_start : mac_start + 17].strip()
             mac_clean = mac_str.replace("-", ":").upper()
             parts = mac_clean.split(":")
-            if len(parts) == 6 and all(len(p) == 2 for p in parts):
+            if len(parts) == 6 and all(len(p) == 2 and int(p, 16) >= 0 for p in parts):
                 _LOGGER.debug("Found hardware MAC for %s: %s", self._name, mac_clean)
                 return mac_clean
 
@@ -853,32 +902,31 @@ class NeewerLightDevice:
         except subprocess.TimeoutExpired:
             _LOGGER.warning("system_profiler timed out")
             return None
-        except Exception as err:
+        except (OSError, ValueError, subprocess.SubprocessError) as err:
             _LOGGER.debug("Error getting hardware MAC: %s", err)
             return None
 
+    async def _prepare_mac(self) -> bool:
+        """Resolve macOS UUIDs outside HA's event loop, with bounded retries."""
+        if not self.uses_infinity_protocol:
+            return True
+        if len(self._address.replace("-", ":").split(":")) == 6:
+            try:
+                return len(self._get_mac_bytes()) == 6
+            except ValueError:
+                return False
+        if (
+            platform.system() == "Darwin"
+            and not self._hw_mac_address
+            and time.monotonic() >= self._mac_retry_at
+        ):
+            self._hw_mac_address = await asyncio.to_thread(self._get_hardware_mac_macos)
+            self._mac_retry_at = time.monotonic() + 60
+        return bool(self._hw_mac_address)
+
     def _get_mac_bytes(self) -> list[int]:
-        """Convert MAC address string to protocol bytes."""
-        if self.uses_infinity_protocol and platform.system() == "Darwin":
-            if self._hw_mac_address is None:
-                self._hw_mac_address = self._get_hardware_mac_macos()
-
-            if self._hw_mac_address:
-                parts = self._hw_mac_address.replace("-", ":").split(":")
-                if len(parts) == 6:
-                    return [int(p, 16) for p in parts]
-
-            _LOGGER.warning(
-                "Could not get hardware MAC for %s on macOS, Infinity commands may fail",
-                self._name,
-            )
-
-        parts = self._address.replace("-", ":").split(":")
-        if len(parts) == 6:
-            return [int(p, 16) for p in parts]
-
-        _LOGGER.warning("Unexpected MAC format: %s", self._address)
-        return [0, 0, 0, 0, 0, 0]
+        address = self._hw_mac_address or self._address
+        return list(bytes.fromhex(address.replace("-", "").replace(":", "")))
 
 
 def _elapsed_ms(started_at: float) -> float:

@@ -1,0 +1,220 @@
+"""Integration logic tests using Home Assistant classes and a simulated GATT client."""
+
+import asyncio
+import unittest
+from importlib.util import find_spec
+from types import SimpleNamespace
+from unittest.mock import patch
+
+if find_spec("homeassistant") is None:
+    raise unittest.SkipTest("Install requirements-test.txt for Home Assistant tests")
+
+from bleak.exc import BleakError
+from homeassistant.exceptions import HomeAssistantError
+
+from custom_components.neewer_ble import connection, device, light
+
+
+class Client:
+    def __init__(self):
+        self.frames = []
+        self.failure = None
+        self.is_connected = True
+        self.ready = asyncio.Event()
+        self.gate = asyncio.Event()
+        self.gate.set()
+        self.subscribed = False
+
+    async def write_gatt_char(self, uuid, data, response):
+        self.ready.set()
+        await self.gate.wait()
+        if len(self.frames) == self.failure:
+            raise BleakError("simulated failure")
+        self.frames.append(data)
+
+    async def start_notify(self, uuid, callback):
+        self.subscribed = True
+        self.receive = callback
+
+    async def stop_notify(self, uuid):
+        self.subscribed = False
+
+    async def disconnect(self):
+        self.is_connected = False
+
+
+def lamp(name="NEEWER-TL97C", **kwargs):
+    ble = SimpleNamespace(name=name, address="01:02:03:04:05:06", rssi=-61)
+    d = device.NeewerLightDevice(ble, **kwargs)
+    client = Client()
+    d._connection._client = client
+    d._connection._adaptive_command_delay = 0
+    return d, client
+
+
+class DeviceTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.d, self.client = lamp()
+        self.light = light.NeewerBLELight(self.d, SimpleNamespace(data={}))
+
+    async def asyncTearDown(self):
+        await self.d.close()
+
+    async def test_preserve_state_and_error_on_failed_write(self):
+        await self.light.async_turn_on(brightness=255)
+        self.client.failure = len(self.client.frames)
+        with (
+            self.assertLogs(connection.__name__, "ERROR"),
+            self.assertRaisesRegex(HomeAssistantError, "simulated failure"),
+        ):
+            await self.light.async_turn_on(brightness=51, hs_color=(120, 75))
+        self.assertEqual(self.d.brightness, 100)
+        self.assertEqual(self.d.color_mode, "cct")
+        self.assertEqual(self.d.last_connection_error, "simulated failure")
+        self.assertFalse(self.d.is_connected)
+
+    async def test_partial_sequence_is_uncertain(self):
+        for failure in range(3):
+            with (
+                self.subTest(failure=failure),
+                self.assertLogs(connection.__name__, "ERROR"),
+            ):
+                d, client = lamp("NEEWER-GL1 PRO")
+                client.failure = failure
+                self.assertFalse(await d.turn_on(50, 5500))
+                self.assertIsNone(d.is_on)
+                self.assertEqual(d.brightness, 100)
+                self.assertEqual(d.color_temp_kelvin, 2900)
+
+    async def test_brightness_extremes_and_resume(self):
+        await self.light.async_turn_on(brightness=255)
+        self.assertEqual(self.light.brightness, 255)
+        await self.light.async_turn_on(brightness=1)
+        self.assertEqual(self.d.brightness, 1)
+        self.assertTrue(self.d.is_on)
+        await self.light.async_turn_on(brightness=0)
+        self.assertFalse(self.d.is_on)
+        await self.light.async_turn_on()
+        self.assertEqual(self.client.frames[-1][3], 1)
+
+    async def test_brightness_preserves_mode(self):
+        await self.d.set_rgb(250, 70, 80)
+        await self.d.set_brightness(34)
+        self.assertEqual(self.client.frames[-1][1], 0x86)
+        await self.d.set_effect("Party")
+        await self.d.set_brightness(65)
+        self.assertEqual(self.client.frames[-1][1], 0x8B)
+        self.assertEqual(self.d.effect, "Party")
+
+    async def test_notify_sibling_and_stage_while_off(self):
+        await self.d.turn_off()
+        events = []
+        self.d.add_update_callback(lambda: events.append(self.d.color_temp_kelvin))
+        await self.d.set_color_temp(5600)
+        self.assertEqual(len(self.client.frames), 1)
+        await self.light.async_turn_on(color_temp_kelvin=4500)
+        self.assertEqual(events, [5600, 4500])
+
+    async def test_queued_slider_burst(self):
+        await self.d.turn_on()
+        self.client.frames.clear()
+        self.client.gate.clear()
+        tasks = [
+            asyncio.create_task(self.d.set_brightness(i)) for i in range(10, 100, 10)
+        ]
+        await asyncio.sleep(0)
+        self.client.gate.set()
+        self.assertTrue(all(await asyncio.gather(*tasks)))
+        self.assertEqual([frame[3] for frame in self.client.frames], [10, 90])
+        self.assertEqual(self.d.brightness, 90)
+
+    async def test_merged_failure_does_not_commit_intermediate_value(self):
+        self.client.failure = 0
+        async with self.d._actions:
+            calls = [asyncio.create_task(self.d.set_brightness(i)) for i in (20, 70)]
+            await asyncio.sleep(0)
+        with self.assertLogs(connection.__name__, "ERROR"):
+            self.assertEqual(await asyncio.gather(*calls), [False, False])
+        self.assertEqual(self.d.brightness, 100)
+
+    async def test_temperature_and_brightness_merge(self):
+        await self.d.turn_on()
+        self.client.frames.clear()
+        async with self.d._actions:
+            calls = [
+                asyncio.create_task(self.d.set_brightness(20)),
+                asyncio.create_task(self.d.turn_on(color_temp_kelvin=5600)),
+                asyncio.create_task(self.d.set_brightness(70)),
+            ]
+            await asyncio.sleep(0)
+        self.assertTrue(all(await asyncio.gather(*calls)))
+        self.assertEqual(len(self.client.frames), 1)
+        self.assertEqual(self.client.frames[0][3:5], bytes([70, 56]))
+
+    async def test_wake_decided_after_off(self):
+        await self.d.turn_on()
+        self.client.frames.clear()
+        self.client.gate.clear()
+        off = asyncio.create_task(self.d.turn_off())
+        on = asyncio.create_task(self.d.set_brightness(50))
+        await asyncio.sleep(0)
+        self.client.gate.set()
+        await asyncio.gather(off, on)
+        self.assertEqual([f[1] for f in self.client.frames], [0x81, 0x81, 0x87])
+        self.assertTrue(self.d.is_on)
+
+    async def test_user_command_interrupts_stale_sync(self):
+        for old_response in (True, False):
+            with self.subTest(old_response=old_response):
+                d, c = lamp()
+                sync = asyncio.create_task(d.async_sync_state_after_connect())
+                await c.ready.wait()
+                callback = c.receive
+                if old_response:
+                    callback(0, bytearray([0x78, 2, 1, 2]))
+                await asyncio.wait_for(d.turn_on(70), timeout=0.4)
+                self.assertFalse(await sync)
+                callback(0, bytearray([0x78, 2, 1, 2]))
+                self.assertTrue(d.is_on)
+                self.assertFalse(c.subscribed)
+                self.assertNotIn(0x84, [f[1] for f in c.frames])
+
+    async def test_refresh_proxy_and_ignore_old_client_disconnect(self):
+        proxy = SimpleNamespace(address=self.d.address)
+        d, old = lamp(resolve=lambda: proxy)
+        await d.disconnect()
+        with patch.object(
+            connection, "establish_connection", return_value=Client()
+        ) as connect:
+            self.assertTrue(await d.turn_on())
+            self.assertIs(connect.call_args.args[1], proxy)
+        d._connection._handle_disconnect(old)
+        self.assertTrue(d.is_connected)
+        self.assertEqual(d.last_connection_operation, "write")
+        await d.close()
+
+    async def test_pause_idle_and_close(self):
+        await self.d.configure_connection(True, 0)
+        with self.assertRaisesRegex(HomeAssistantError, "paused"):
+            await self.light.async_turn_on()
+        with (
+            patch.object(connection, "establish_connection", return_value=Client()),
+            patch.object(self.d, "async_sync_state_after_connect", return_value=True),
+        ):
+            await self.d.configure_connection(False, 0.01)
+            self.assertTrue(self.d.is_connected)
+            await asyncio.sleep(0.05)
+            self.assertFalse(self.d.is_connected)
+            await self.d.close()
+            self.assertFalse(await self.d.turn_on())
+
+    async def test_interrupted_sync_on_unload(self):
+        await self.d.disconnect()
+        client = Client()
+        with patch.object(connection, "establish_connection", return_value=client):
+            task = asyncio.create_task(self.d.connect())
+            await client.ready.wait()
+            await asyncio.wait_for(self.d.close(), 0.4)
+            await task
+        self.assertFalse(client.subscribed)
+        self.assertFalse(client.is_connected)

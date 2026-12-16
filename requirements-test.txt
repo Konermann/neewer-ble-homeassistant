@@ -1,0 +1,12 @@
+# Home Assistant Core and its dynamically loaded Bluetooth/USB dependencies.
+homeassistant==2026.12.0
+aiousbwatcher==1.1.2
+serialx==1.15.1
+aiohasupervisor==0.11.0
+bleak==3.0.2
+bleak-retry-connector==4.7.1
+bluetooth-adapters==2.4.0
+bluetooth-auto-recovery==1.6.4
+bluetooth-data-tools==1.29.24
+dbus-fast==5.2.0
+habluetooth==7.2.1

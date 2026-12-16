@@ -13,6 +13,7 @@ from bleak.exc import BleakError
 from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
 
 from .const import (
+    CMD_GET_POWER_STATUS,
     MAX_CONNECTION_RETRIES,
     NEEWER_NOTIFY_CHARACTERISTIC_UUID,
     NEEWER_WRITE_CHARACTERISTIC_UUID,
@@ -29,19 +30,27 @@ _LOGGER = logging.getLogger(__name__)
 class NeewerBLEConnection:
     """Owns one persistent BLE connection to a Neewer light."""
 
-    def __init__(self, ble_device: BLEDevice, name: str) -> None:
+    def __init__(
+        self,
+        ble_device: BLEDevice,
+        name: str,
+        resolve: Callable[[], BLEDevice | None] | None = None,
+    ) -> None:
         """Initialize the connection."""
         self._ble_device = ble_device
         self._name = name
+        self._resolve = resolve
         self._client: BleakClient | None = None
         self._lock = asyncio.Lock()
         self._command_lock = asyncio.Lock()
         self._disconnect_requested = False
         self._update_callbacks: set[Callable[[], None]] = set()
-        self._notify_data: bytes | None = None
-        self._notify_event = asyncio.Event()
+        self._reply: asyncio.Future[bytes | None] | None = None
+        self._generation = 0
+        self.sent_count = 0
+        self.first_write_ms: float | None = None
         self._last_operation: str | None = None
-        self._last_commands: list[list[int]] = []
+        self._last_opcodes: list[int] = []
         self._last_error: str | None = None
         self._rssi: int | None = getattr(ble_device, "rssi", None)
         self._last_timing: dict | None = None
@@ -175,6 +184,13 @@ class NeewerBLEConnection:
                 self._last_operation = "connect"
                 self._last_error = None
                 self.notify_update_callbacks()
+                if self._resolve is not None:
+                    device = self._resolve()
+                    if device is None:
+                        raise BleakError(
+                            "No connectable Bluetooth adapter can see the light"
+                        )
+                    self._ble_device = device
                 self._client = await establish_connection(
                     BleakClientWithServiceCache,
                     self._ble_device,
@@ -182,6 +198,7 @@ class NeewerBLEConnection:
                     self._handle_disconnect,
                     max_attempts=MAX_CONNECTION_RETRIES,
                 )
+                self._generation += 1
                 _LOGGER.info("Connected to %s", self._name)
                 self._record_timing("connect", _elapsed_ms(started_at), queue_wait_ms)
                 self.notify_update_callbacks()
@@ -189,7 +206,7 @@ class NeewerBLEConnection:
             except BleakError as err:
                 _LOGGER.error("Failed to connect to %s: %s", self._name, err)
                 self._last_error = str(err)
-            except Exception as err:
+            except (OSError, EOFError, ValueError, RuntimeError) as err:
                 _LOGGER.error("Unexpected error connecting to %s: %s", self._name, err)
                 self._last_error = str(err)
 
@@ -216,11 +233,13 @@ class NeewerBLEConnection:
     async def write_commands(
         self,
         commands: list[list[int]],
-        delay: float | None = None,
-        keep_connected: bool = True,
+        queued_at: float | None = None,
     ) -> bool:
         """Write one or more commands as one serialized BLE operation."""
-        queued_at = time.perf_counter()
+        self.interrupt_query()
+        self.sent_count = 0
+        self.first_write_ms = None
+        queued_at = queued_at or time.perf_counter()
         async with self._command_lock:
             started_at = time.perf_counter()
             queue_wait_ms = _elapsed_ms(queued_at, started_at)
@@ -230,26 +249,28 @@ class NeewerBLEConnection:
                 return False
 
             success = False
-            effective_delay = (
-                self.command_delay_for(len(commands)) if delay is None else delay
-            )
+            effective_delay = self.command_delay_for(len(commands))
             self._last_effective_command_delay = effective_delay
             self._last_operation = "write"
-            self._last_commands = [list(command) for command in commands]
+            self._last_opcodes = [command[1] for command in commands]
             self._last_error = None
+            client = self._client
             try:
                 for index, command in enumerate(commands):
-                    _LOGGER.debug(
-                        "Sending to %s: %s (decimal: %s)",
-                        self._name,
-                        [hex(b) for b in command],
-                        command,
+                    if (
+                        client is None
+                        or client is not self._client
+                        or not client.is_connected
+                    ):
+                        raise BleakError("Connection lost during command sequence")
+                    await client.write_gatt_char(
+                        NEEWER_WRITE_CHARACTERISTIC_UUID, bytes(command), response=False
                     )
-                    await self._client.write_gatt_char(
-                        NEEWER_WRITE_CHARACTERISTIC_UUID,
-                        bytes(command),
-                        response=False,
-                    )
+                    self.sent_count += 1
+                    if index == 0:
+                        self.first_write_ms = _elapsed_ms(queued_at)
+                    if client is not self._client or not client.is_connected:
+                        raise BleakError("Connection lost during write")
                     if effective_delay and index < len(commands) - 1:
                         await asyncio.sleep(effective_delay)
 
@@ -258,84 +279,81 @@ class NeewerBLEConnection:
                 self._record_timing("write", _elapsed_ms(started_at), queue_wait_ms)
                 self._record_write_result(True, len(commands))
                 return True
-            except BleakError as err:
+            except (BleakError, OSError, EOFError, RuntimeError) as err:
                 _LOGGER.error("Failed to send command: %s", err)
                 self._last_error = str(err)
                 self._record_timing("write", _elapsed_ms(started_at), queue_wait_ms)
                 self._record_write_result(False, len(commands))
                 return False
             finally:
-                if not success or not keep_connected:
-                    await self._disconnect()
+                if not success:
+                    await self._disconnect(preserve_error=True)
 
-    async def query(
-        self,
-        command: list[int],
-        timeout: float = 2.0,
-        keep_connected: bool = True,
-    ) -> bytes | None:
-        """Send a query command and wait for a notification response."""
+    @property
+    def generation(self) -> int:
+        return self._generation
+
+    def interrupt_query(self) -> None:
+        """Wake a pending status reader so that a user command can proceed."""
+        if self._reply is not None and not self._reply.done():
+            self._reply.set_result(None)
+
+    async def query(self, command: list[int], timeout: float = 2.0) -> bytes | None:
+        """Use a per-query future so delayed notifications cannot complete a later read."""
         queued_at = time.perf_counter()
         async with self._command_lock:
-            started_at = time.perf_counter()
-            queue_wait_ms = _elapsed_ms(queued_at, started_at)
-            if not await self.connect():
-                self._record_timing("query", _elapsed_ms(started_at), queue_wait_ms)
+            started = time.perf_counter()
+            client = self._client
+            if client is None or not client.is_connected:
                 return None
-
-            success = False
             self._last_operation = "query"
-            self._last_commands = [list(command)]
+            self._last_opcodes = [command[1]]
             self._last_error = None
+            reply = self._reply = asyncio.get_running_loop().create_future()
+            power = command == CMD_GET_POWER_STATUS
+
+            def receive(sender, data: bytearray) -> None:
+                if reply.done() or client is not self._client or len(data) < 4:
+                    return
+                if data[0] == 0x78 and (data[1] == 0x02) == power:
+                    reply.set_result(bytes(data))
+
+            subscribed = False
             try:
-                self._notify_data = None
-                self._notify_event.clear()
-
-                await self._client.start_notify(
-                    NEEWER_NOTIFY_CHARACTERISTIC_UUID, self._notify_callback
-                )
-                _LOGGER.debug(
-                    "Sending query to %s: %s", self._name, [hex(b) for b in command]
-                )
-                await self._client.write_gatt_char(
-                    NEEWER_WRITE_CHARACTERISTIC_UUID,
-                    bytes(command),
-                    response=False,
-                )
-
-                try:
-                    await asyncio.wait_for(self._notify_event.wait(), timeout=timeout)
-                    success = True
-                    self._record_timing("query", _elapsed_ms(started_at), queue_wait_ms)
-                    return self._notify_data
-                except asyncio.TimeoutError:
-                    _LOGGER.debug("Timeout waiting for response from %s", self._name)
-                    self._last_error = "timeout"
-                    success = True
-                    self._record_timing("query", _elapsed_ms(started_at), queue_wait_ms)
-                    return None
-                finally:
-                    try:
-                        await self._client.stop_notify(NEEWER_NOTIFY_CHARACTERISTIC_UUID)
-                    except Exception:
-                        pass
-            except BleakError as err:
-                _LOGGER.debug("Error querying %s: %s", self._name, err)
+                await client.start_notify(NEEWER_NOTIFY_CHARACTERISTIC_UUID, receive)
+                subscribed = True
+                if not reply.done():
+                    await client.write_gatt_char(
+                        NEEWER_WRITE_CHARACTERISTIC_UUID, bytes(command), response=False
+                    )
+                return await asyncio.wait_for(reply, timeout)
+            except TimeoutError:
+                self._last_error = "timeout"
+                return None
+            except (BleakError, OSError, EOFError, RuntimeError) as err:
                 self._last_error = str(err)
-                self._record_timing("query", _elapsed_ms(started_at), queue_wait_ms)
                 return None
             finally:
-                if not success or not keep_connected:
-                    await self._disconnect()
+                self._reply = None
+                reply.cancel()
+                if subscribed and client.is_connected:
+                    try:
+                        await client.stop_notify(NEEWER_NOTIFY_CHARACTERISTIC_UUID)
+                    except (BleakError, OSError, EOFError, RuntimeError) as err:
+                        _LOGGER.debug("Could not stop status notifications: %s", err)
+                self._record_timing(
+                    "query", _elapsed_ms(started), _elapsed_ms(queued_at, started)
+                )
 
-    async def _disconnect(self) -> None:
+    async def _disconnect(self, *, preserve_error: bool = False) -> None:
         """Disconnect without acquiring the command lock."""
         queued_at = time.perf_counter()
         async with self._lock:
             started_at = time.perf_counter()
             queue_wait_ms = _elapsed_ms(queued_at, started_at)
-            self._last_operation = "disconnect"
-            self._last_error = None
+            if not preserve_error:
+                self._last_operation = "disconnect"
+                self._last_error = None
             self.notify_update_callbacks()
             client = self._client
             if client is None:
@@ -360,12 +378,14 @@ class NeewerBLEConnection:
             try:
                 self._disconnect_requested = True
                 await asyncio.wait_for(client.disconnect(), timeout=5.0)
-            except asyncio.TimeoutError:
-                _LOGGER.warning("Timeout disconnecting from %s, forcing cleanup", self._name)
-                self._last_error = "disconnect timeout"
-            except Exception as err:
+            except TimeoutError:
+                _LOGGER.warning(
+                    "Timeout disconnecting from %s, forcing cleanup", self._name
+                )
+                self._last_error = self._last_error or "disconnect timeout"
+            except (BleakError, OSError, EOFError, RuntimeError) as err:
                 _LOGGER.debug("Error disconnecting from %s: %s", self._name, err)
-                self._last_error = str(err)
+                self._last_error = self._last_error or str(err)
             finally:
                 if self._client is client:
                     self._client = None
@@ -379,32 +399,26 @@ class NeewerBLEConnection:
 
     def _handle_disconnect(self, client: BleakClient) -> None:
         """Handle an unexpected BLE disconnect."""
-        if self._client is client:
-            self._client = None
-
-        self._last_operation = (
-            "disconnect" if self._disconnect_requested else "unexpected_disconnect"
-        )
-        self.notify_update_callbacks()
-
+        if client is not self._client:
+            return
+        self._client = None
+        self.interrupt_query()
         if not self._disconnect_requested:
+            self._last_operation = "unexpected_disconnect"
+            self.notify_update_callbacks()
             _LOGGER.warning("Disconnected from %s", self._name)
-
-    def _notify_callback(self, sender: int, data: bytearray) -> None:
-        """Handle notification data from the device."""
-        _LOGGER.debug("Notification from %s: %s", self._name, [hex(b) for b in data])
-        self._notify_data = bytes(data)
-        self._notify_event.set()
 
     def diagnostic_dump(self) -> dict:
         """Return diagnostic details for the BLE connection."""
         return {
-            "address": self.address,
             "connected": self.is_connected,
             "rssi": self.rssi,
             "last_operation": self._last_operation,
-            "last_commands": self._last_commands,
-            "last_error": self._last_error,
+            "last_opcodes": self._last_opcodes,
+            "first_write_ms": self.first_write_ms,
+            "last_error": "timeout"
+            if self._last_error == "timeout"
+            else bool(self._last_error),
             "last_timing": self._last_timing,
             "timing_stats": self._timing_stats,
             "adaptive": {

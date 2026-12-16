@@ -16,6 +16,7 @@ from homeassistant.components.light import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
@@ -142,66 +143,24 @@ class NeewerBLELight(NeewerEntityMixin, LightEntity):
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the light."""
-        has_brightness = ATTR_BRIGHTNESS in kwargs
-        has_color_temp = ATTR_COLOR_TEMP_KELVIN in kwargs
-        has_effect = ATTR_EFFECT in kwargs
-        has_hs = ATTR_HS_COLOR in kwargs
-
         brightness = kwargs.get(ATTR_BRIGHTNESS)
-        color_temp_kelvin = kwargs.get(ATTR_COLOR_TEMP_KELVIN)
-        effect = kwargs.get(ATTR_EFFECT)
-        hs_color = kwargs.get(ATTR_HS_COLOR)
-
-        # Convert HA brightness (0-255) to Neewer (0-100)
-        brightness_pct = (
-            None
-            if brightness is None
-            else (max(1, round(brightness * 100 / 255)) if brightness else 0)
-        )
-
-        if has_effect and effect is not None:
-            await self._device.set_effect(effect, brightness_pct)
-        elif has_hs and hs_color is not None and self._device.supports_rgb:
-            # RGB mode
-            hue, saturation = hs_color
-            await self._device.set_rgb(
-                hue=int(hue),
-                saturation=int(saturation),
-                brightness=brightness_pct,
-            )
-            self._attr_color_mode = ColorMode.HS
-        elif has_color_temp:
-            # Explicit color temperature request switches to CCT mode.
-            await self._device.turn_on(
-                brightness=brightness_pct,
-                color_temp_kelvin=color_temp_kelvin,
-            )
-            self._attr_color_mode = ColorMode.COLOR_TEMP
-        elif has_brightness:
-            # Brightness alone should not switch the current color mode.
-            if brightness_pct == 0:
-                await self._device.set_brightness(0)
-            elif self._device.effect is not None:
-                await self._device.set_effect(self._device.effect, brightness_pct)
-            elif self.color_mode == ColorMode.HS and self._device.supports_rgb:
-                await self._device.set_rgb(
-                    hue=self._device.hue,
-                    saturation=self._device.saturation,
-                    brightness=brightness_pct,
-                )
-            elif brightness_pct is not None:
-                await self._device.set_brightness(brightness_pct)
-        elif self.color_mode == ColorMode.HS and self._device.supports_rgb:
-            await self._device.set_rgb(
-                hue=self._device.hue,
-                saturation=self._device.saturation,
-            )
+        percent = None if brightness is None else max(1, round(brightness * 100 / 255))
+        if brightness == 0:
+            success = await self._device.turn_off()
+        elif (effect := kwargs.get(ATTR_EFFECT)) is not None:
+            success = await self._device.set_effect(effect, percent)
+        elif (hs := kwargs.get(ATTR_HS_COLOR)) is not None:
+            success = await self._device.set_rgb(round(hs[0]), round(hs[1]), percent)
         else:
-            # CCT mode
-            await self._device.turn_on()
-            self._attr_color_mode = ColorMode.COLOR_TEMP
+            success = await self._device.turn_on(
+                percent, kwargs.get(ATTR_COLOR_TEMP_KELVIN)
+            )
+        self._check_result(success)
 
-        self.async_write_ha_state()
+    def _check_result(self, success: bool) -> None:
+        if not success:
+            reason = self._device.last_connection_error or "Command could not be sent"
+            raise HomeAssistantError(f"{self._device.model_name}: {reason}")
 
     @property
     def effect(self) -> str | None:
@@ -215,12 +174,7 @@ class NeewerBLELight(NeewerEntityMixin, LightEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the light."""
-        await self._device.turn_off()
-        self.async_write_ha_state()
-
-    async def async_will_remove_from_hass(self) -> None:
-        """Handle removal from Home Assistant."""
-        await self._device.disconnect()
+        self._check_result(await self._device.turn_off())
 
     async def async_update(self) -> None:
         """Manually fetch current power state from the light."""
