@@ -161,7 +161,15 @@ that the lamp physically changed.
   **Apply preset** turns the light on with the saved settings. Slots survive
   restarts independently of the restore option.
 - **Refresh state** reads power and available settings without dropping a live
-  connection. Some models report power only.
+  connection. Full Infinity models such as the CB100C try an addressed power
+  read first and fall back to a standard read if the lamp doesn't answer.
+  The integration remembers the working format for each lamp until reload.
+  Standard and hybrid profiles keep their direct power query.
+- The [Infinity reply](https://github.com/verygeeky/neewer-hardware/blob/main/protocol.md#reply--notification-reference)
+  supplies power and a mode code. Brightness, colour and FX settings only
+  change when the lamp returns a separate, recognizable state payload.
+  After two unanswered requests of the same kind, automatic reads of that
+  kind pause for 15 minutes. **Refresh state** retries immediately.
 - **Identify** briefly changes brightness and restores the previous output.
   Set a known power state first and stop any running effect. An off lamp will
   briefly light up at 15%.

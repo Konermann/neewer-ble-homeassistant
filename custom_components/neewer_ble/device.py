@@ -18,11 +18,12 @@ from .const import CMD_GET_CHANNEL_STATUS, CMD_GET_POWER_STATUS
 from .effects import EFFECT_OFF, effect_id_for_name, effect_name_for_id, model_effects
 from .models import ModelInfo, detect_model, normalize_model_info
 from .performance import (
+    QuerySupport,
     poll_backoff_seconds,
     query_timeout_for_failures,
     signal_quality_label,
 )
-from .protocol import NeewerProtocol
+from .protocol import NeewerProtocol, parse_power_reply
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -104,6 +105,11 @@ class NeewerLightDevice:
         self._poll_failures = 0
         self._poll_backoff_until = 0.0
         self._last_poll_skip_reason: str | None = None
+        self._preferred_power: str | None = None
+        self._power_attempts: list[dict] = []
+        self._read_support = {key: QuerySupport() for key in ("standard", "channel")}
+        if self.uses_infinity_protocol:
+            self._read_support["infinity"] = QuerySupport()
 
     @property
     def address(self) -> str:
@@ -734,45 +740,72 @@ class NeewerLightDevice:
             commands.insert(0, p.build_power_command(True))
         return commands
 
-    async def async_get_power_status(self, timeout: float | None = None) -> bool | None:
-        """Query the device power status."""
+    async def async_get_power_status(
+        self, timeout: float | None = None, *, force: bool = True
+    ) -> bool | None:
+        """Prefer the last verified read format, independent of the write profile."""
         if timeout is None:
             timeout = query_timeout_for_failures(self._poll_failures, self.rssi)
 
-        response = await self._connection.query(CMD_GET_POWER_STATUS, timeout=timeout)
-        if response is None or len(response) < 4:
-            _LOGGER.debug("Failed to get power status from %s", self._name)
-            return None
-
-        if response[0] == 0x78 and response[1] == 0x02:
-            power_state = response[3]
-            is_on = power_state == 1
-            _LOGGER.debug(
-                "Power status for %s: %s (raw: %d)",
-                self._name,
-                "ON" if is_on else "STANDBY",
-                power_state,
-            )
-            return is_on
-
-        _LOGGER.debug(
-            "Unexpected response type from %s: %s",
-            self._name,
-            [hex(b) for b in response],
-        )
+        revision, generation = self._revision, self._connection.generation
+        methods = ["standard"]
+        if self.uses_infinity_protocol:
+            methods.insert(1 if self._preferred_power == "standard" else 0, "infinity")
+        self._power_attempts = []
+        for method in methods:
+            support = self._read_support[method]
+            if not force and support.suspended:
+                continue
+            command = CMD_GET_POWER_STATUS
+            if method == "infinity":
+                if not await self._prepare_mac():
+                    self._power_attempts.append(
+                        {"protocol": method, "result": "no_address"}
+                    )
+                    continue
+                command = self._protocol.build_infinity_state_query()
+            if (
+                revision != self._revision
+                or generation != self._connection.generation
+                or not self.is_connected
+            ):
+                return None
+            response = await self._connection.query(command, timeout=timeout)
+            trace = self._connection.last_query
+            self._power_attempts.append({"protocol": method, **trace})
+            if (
+                revision != self._revision
+                or generation != self._connection.generation
+                or not self.is_connected
+            ):
+                return None
+            support.record(trace)
+            if response is not None:
+                power = parse_power_reply(command, response)
+                if power is not None:
+                    self._preferred_power = method
+                    return power
+            # A transport failure or interrupted read is not a protocol mismatch.
+            if trace.get("stage") != "reply":
+                break
         return None
 
     async def async_get_channel_status(
         self,
         timeout: float | None = None,
+        *,
+        force: bool = True,
     ) -> dict | None:
         """Query the device channel/mode status."""
+        support = self._read_support["channel"]
+        if not force and support.suspended:
+            return None
         if timeout is None:
             timeout = query_timeout_for_failures(self._poll_failures, self.rssi)
 
         response = await self._connection.query(CMD_GET_CHANNEL_STATUS, timeout=timeout)
-        if response is None or len(response) < 4:
-            _LOGGER.debug("Failed to get channel status from %s", self._name)
+        support.record(self._connection.last_query)
+        if response is None:
             return None
 
         parsed_state = self._protocol.parse_state_payload(response)
@@ -792,11 +825,6 @@ class NeewerLightDevice:
                 "state": parsed_state,
             }
 
-        _LOGGER.debug(
-            "Unexpected response type from %s: %s",
-            self._name,
-            [hex(b) for b in response],
-        )
         return None
 
     async def async_update(self) -> bool:
@@ -849,6 +877,9 @@ class NeewerLightDevice:
             or self._paused
         ):
             return False
+        if not force and all(item.suspended for item in self._read_support.values()):
+            self._last_poll_skip_reason = "no_status_reply"
+            return False
         revision, generation = self._revision, self._connection.generation
 
         def stale():
@@ -859,13 +890,13 @@ class NeewerLightDevice:
             )
 
         power_status = await self.async_get_power_status(
-            timeout=CONNECT_STATE_SYNC_TIMEOUT
+            timeout=CONNECT_STATE_SYNC_TIMEOUT, force=force
         )
 
         if stale():
             return False
         channel_status = await self.async_get_channel_status(
-            timeout=CONNECT_STATE_SYNC_TIMEOUT
+            timeout=CONNECT_STATE_SYNC_TIMEOUT, force=force
         )
         if stale():
             return False
@@ -949,6 +980,7 @@ class NeewerLightDevice:
         """Return diagnostic details for troubleshooting."""
         return {
             "coalesced_updates": self._coalesced,
+            "power_attempts": self._power_attempts,
             "paused": self._paused,
             "idle_seconds": self._idle_seconds,
             "model": {
@@ -996,6 +1028,10 @@ class NeewerLightDevice:
                 1,
             ),
             "status_query_mode": "connect_and_manual",
+            "power_protocol": self._preferred_power,
+            "suspended_auto_reads": [
+                key for key, support in self._read_support.items() if support.suspended
+            ],
             "poll_failures": self._poll_failures,
             "poll_backoff_remaining_s": self._poll_backoff_remaining(),
             "last_poll_skip_reason": self._last_poll_skip_reason,

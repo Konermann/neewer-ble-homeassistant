@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from .const import CMD_GET_CHANNEL_STATUS, CMD_GET_POWER_STATUS
 from .models import ModelInfo
 
 # Standard protocol command bytes
@@ -17,6 +18,7 @@ STD_SCENE_CMD = 0x88
 
 # Infinity protocol command bytes
 INF_POWER_CMD = 0x8D
+INF_STATE_QUERY = 0x8E
 INF_HSI_CMD = 0x8F
 INF_CCT_CMD = 0x90
 INF_SCENE_CMD = 0x91
@@ -33,6 +35,55 @@ _STATE_MODE_BYTES = {
     INF_SCENE_CMD,
     INF_SCENE_PAYLOAD_CMD,
 }
+
+
+def status_reply_error(command: list[int], frame: bytes) -> str | None:
+    """Match a notification to the active read before waking its waiter."""
+    if len(frame) < 4 or frame[0] != 0x78:
+        return "invalid_header"
+    opcode, size = frame[1:3]
+    addressed = command[1] == INF_STATE_QUERY
+    if addressed:
+        if opcode != 0x04:
+            return "unexpected_opcode"
+        if size < 8 or len(frame) != size + 4:
+            return "invalid_length"
+        if frame[3:9] != bytes(command[3:9]):
+            return "different_device"
+    else:
+        if command == CMD_GET_POWER_STATUS:
+            if opcode != 0x02:
+                return "unexpected_opcode"
+        elif command != CMD_GET_CHANNEL_STATUS or (
+            opcode != 0x01 and opcode not in _STATE_MODE_BYTES
+        ):
+            return "unexpected_opcode"
+        # Older channel envelopes put a channel number in the length slot.
+        if (
+            opcode == 0x01
+            and size == 0
+            and len(frame) >= 5
+            and (
+                frame[3] in _STATE_MODE_BYTES
+                or (frame[3] == 0x78 and frame[4] in _STATE_MODE_BYTES)
+            )
+        ):
+            return None
+        # Older direct notifications can omit the trailing checksum.
+        if size < 1 or len(frame) not in (size + 3, size + 4):
+            return "invalid_length"
+    if len(frame) == size + 4 and sum(frame[:-1]) & 0xFF != frame[-1]:
+        return "invalid_checksum"
+    if opcode in (0x02, 0x04) and frame[10 if addressed else 3] not in (0, 1, 2):
+        return "invalid_power"
+    return None
+
+
+def parse_power_reply(command: list[int], frame: bytes) -> bool | None:
+    """Decode only the documented power byte. Mode is not brightness."""
+    if status_reply_error(command, frame) or frame[1] not in (0x02, 0x04):
+        return None
+    return frame[10 if frame[1] == 0x04 else 3] == 1
 
 
 class NeewerProtocol:
@@ -102,6 +153,18 @@ class NeewerProtocol:
             cmd = [0x78, STD_POWER_CMD, 0x01, 1 if on else 2]
 
         return add_checksum(cmd)
+
+    def build_infinity_state_query(self) -> list[int]:
+        """Address the same lamp as an Infinity power write."""
+        return add_checksum(
+            [
+                0x78,
+                INF_STATE_QUERY,
+                0x07,
+                *self._mac_bytes_provider(),
+                CMD_GET_POWER_STATUS[1],
+            ]
+        )
 
     def build_effect_commands(
         self,

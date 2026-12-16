@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import time
+from dataclasses import dataclass
+
 MIN_INTER_COMMAND_DELAY = 0.02
 DEFAULT_INTER_COMMAND_DELAY = 0.05
 MAX_INTER_COMMAND_DELAY = 0.10
@@ -10,6 +13,27 @@ DEFAULT_QUERY_TIMEOUT = 0.5
 WEAK_SIGNAL_QUERY_TIMEOUT = 0.65
 SLOW_QUERY_TIMEOUT = 0.75
 MAX_QUERY_TIMEOUT = 0.9
+
+
+@dataclass
+class QuerySupport:
+    """Temporarily suppress unanswered automatic reads, independently per opcode."""
+
+    misses: int = 0
+    retry_at: float = 0.0
+
+    @property
+    def suspended(self) -> bool:
+        return time.monotonic() < self.retry_at
+
+    def record(self, trace: dict) -> None:
+        if trace.get("result") == "ok":
+            self.misses = 0
+            self.retry_at = 0.0
+        elif trace.get("result") == "timeout" and trace["stage"] == "reply":
+            self.misses += 1
+            if self.misses >= 2:
+                self.retry_at = time.monotonic() + 900
 
 
 def command_delay_for_rssi(rssi: int | None) -> float:

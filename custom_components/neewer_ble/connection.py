@@ -13,7 +13,6 @@ from bleak.exc import BleakError
 from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
 
 from .const import (
-    CMD_GET_POWER_STATUS,
     MAX_CONNECTION_RETRIES,
     NEEWER_NOTIFY_CHARACTERISTIC_UUID,
     NEEWER_WRITE_CHARACTERISTIC_UUID,
@@ -23,6 +22,7 @@ from .performance import (
     command_delay_for_rssi,
     next_command_delay,
 )
+from .protocol import INF_STATE_QUERY, status_reply_error
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -57,6 +57,7 @@ class NeewerBLEConnection:
         self._last_error: str | None = None
         self._rssi: int | None = getattr(ble_device, "rssi", None)
         self._last_timing: dict | None = None
+        self.last_query: dict = {}
         self._timing_stats: dict[str, dict[str, float | int]] = {}
         self._last_write_monotonic = 0.0
         self._adaptive_command_delay = command_delay_for_rssi(self._rssi)
@@ -346,13 +347,38 @@ class NeewerBLEConnection:
             self._last_opcodes = [command[1]]
             self._last_error = None
             reply = self._reply = asyncio.get_running_loop().create_future()
-            power = command == CMD_GET_POWER_STATUS
+            trace = {"request_opcode": command[1], "notifications": 0}
+            partial = bytearray()
+            stage = "subscribe"
 
             def receive(sender, data: bytearray) -> None:
-                if reply.done() or client is not self._client or len(data) < 4:
+                if reply.done() or client is not self._client or stage == "subscribe":
                     return
-                if data[0] == 0x78 and (data[1] == 0x02) == power:
-                    reply.set_result(bytes(data))
+                trace["notifications"] += 1
+                # Addressed replies can cross the ATT notification boundary.
+                # A new complete, valid frame can supersede an incomplete one.
+                if partial and status_reply_error(command, data) is None:
+                    partial.clear()
+                partial.extend(data)
+                frame = bytes(partial)
+                trace["reply_length"] = len(frame)
+                if frame.startswith(b"\x78") and len(frame) >= 2:
+                    trace["reply_opcode"] = frame[1]
+                if (
+                    command[1] == INF_STATE_QUERY
+                    and (frame == b"\x78" or frame.startswith(b"\x78\x04"))
+                    and (len(frame) < 3 or len(frame) < frame[2] + 4)
+                ):
+                    trace["rejected"] = "incomplete"
+                    return
+                partial.clear()
+                if reason := status_reply_error(command, frame):
+                    trace["rejected"] = reason
+                    return
+                trace.pop("rejected", None)
+                if command[1] == INF_STATE_QUERY:
+                    trace["mode_code"] = frame[9]
+                reply.set_result(frame)
 
             subscribed = False
             try:
@@ -361,20 +387,32 @@ class NeewerBLEConnection:
                         NEEWER_NOTIFY_CHARACTERISTIC_UUID, receive
                     )
                     subscribed = True
+                    trace["subscribe_ms"] = _elapsed_ms(started)
                     if not reply.done():
+                        stage = "write"
+                        write_start = time.perf_counter()
                         await client.write_gatt_char(
                             NEEWER_WRITE_CHARACTERISTIC_UUID,
                             bytes(command),
                             response=False,
                         )
-                    return await reply
+                        trace["request_write_ms"] = _elapsed_ms(write_start)
+                    stage = "reply"
+                    wait_start = time.perf_counter()
+                    result = await reply
+                    trace["result"] = "ok" if result is not None else "interrupted"
+                    return result
             except TimeoutError:
+                trace.update(result="timeout", stage=stage)
                 self._last_error = "timeout"
                 return None
             except (BleakError, OSError, EOFError, RuntimeError) as err:
+                trace.update(result="error", stage=stage)
                 self._last_error = str(err)
                 return None
             finally:
+                if stage == "reply":
+                    trace["reply_wait_ms"] = _elapsed_ms(wait_start)
                 self._reply = None
                 reply.cancel()
                 if subscribed and client.is_connected:
@@ -382,7 +420,10 @@ class NeewerBLEConnection:
                         async with asyncio.timeout(timeout):
                             await client.stop_notify(NEEWER_NOTIFY_CHARACTERISTIC_UUID)
                     except (BleakError, OSError, EOFError, RuntimeError) as err:
+                        trace["unsubscribe_failed"] = True
                         _LOGGER.debug("Could not stop status notifications: %s", err)
+                trace["duration_ms"] = _elapsed_ms(started)
+                self.last_query = trace
                 self._record_timing(
                     "query", _elapsed_ms(started), _elapsed_ms(queued_at, started)
                 )
@@ -463,6 +504,7 @@ class NeewerBLEConnection:
             if self._last_error == "timeout"
             else bool(self._last_error),
             "last_timing": self._last_timing,
+            "last_query": self.last_query,
             "timing_stats": self._timing_stats,
             "adaptive": {
                 "inter_command_delay_ms": round(

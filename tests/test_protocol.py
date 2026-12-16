@@ -41,6 +41,43 @@ protocol = load_component_module("protocol")
 class NeewerProtocolTest(unittest.TestCase):
     """Verify generated Neewer BLE command bytes."""
 
+    def test_addressed_power_read(self):
+        mac = [1, 2, 3, 4, 5, 6]
+        p = protocol.NeewerProtocol(models.detect_model("NW-20220051"), lambda: mac)
+        query = p.build_infinity_state_query()
+        self.assertEqual(query, [0x78, 0x8E, 7, *mac, 0x85, 0xA7])
+        for mode, flag, expected in ((2, 1, True), (1, 0, False), (1, 2, False)):
+            reply = bytes(protocol.add_checksum([0x78, 4, 8, *mac, mode, flag]))
+            self.assertIs(protocol.parse_power_reply(query, reply), expected)
+            self.assertIsNone(
+                protocol.parse_power_reply(const.CMD_GET_POWER_STATUS, reply)
+            )
+            self.assertIsNone(protocol.parse_power_reply(query, reply[:-1]))
+            self.assertIsNone(protocol.parse_power_reply(query, reply + b"\x00"))
+            self.assertIsNone(
+                protocol.parse_power_reply(query, bytes([*reply[:-1], reply[-1] ^ 1]))
+            )
+        for payload in ([*mac, 1], [*mac, 1, 3], [*mac[::-1], 0, 1]):
+            reply = bytes(protocol.add_checksum([0x78, 4, len(payload), *payload]))
+            self.assertIsNone(protocol.parse_power_reply(query, reply))
+
+    def test_direct_power_compatibility(self):
+        query = const.CMD_GET_POWER_STATUS
+        self.assertIs(
+            protocol.parse_power_reply(query, bytes.fromhex("78 02 01 00 7b")), False
+        )
+        self.assertIs(
+            protocol.parse_power_reply(query, bytes.fromhex("78 02 01 01")), True
+        )
+        for frame in (
+            "78 02 01 01 00",
+            "78 02 00 01",
+            "78 01 01 01",
+            "78 02",
+            "78 02 01 ff",
+        ):
+            self.assertIsNone(protocol.parse_power_reply(query, bytes.fromhex(frame)))
+
     def test_specific_model_aliases(self):
         for code, model in models.SUPPORTED_MODELS.items():
             for name in (f"NW-{code}&FFFFFFFF", f"NEEWER-{model.name}"):
@@ -274,9 +311,11 @@ class NeewerProtocolTest(unittest.TestCase):
         model = models.ModelInfo("CB100C", True, (2700, 6500), False, 1)
         neewer_protocol = protocol.NeewerProtocol(model, lambda: [1, 2, 3, 4, 5, 6])
 
-        state = neewer_protocol.parse_state_payload(
-            [0x78, 0x01, 0x00, 0x87, 0x02, 75, 65, 50],
+        frame = bytes([0x78, 0x01, 0x00, 0x87, 0x02, 75, 65, 50])
+        self.assertIsNone(
+            protocol.status_reply_error(const.CMD_GET_CHANNEL_STATUS, frame)
         )
+        state = neewer_protocol.parse_state_payload(frame)
 
         self.assertEqual(
             state,
