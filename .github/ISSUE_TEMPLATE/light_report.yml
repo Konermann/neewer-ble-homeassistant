@@ -1,0 +1,38 @@
+name: Light compatibility report
+description: Share a working lamp or a problem with its controls.
+title: "[Light report] "
+body:
+  - type: markdown
+    attributes:
+      value: Omit Bluetooth addresses, serial numbers, personal names and the unique suffix after &. Include only the model code.
+  - type: input
+    id: model
+    attributes:
+      label: Model and advertised prefix
+      placeholder: CB60B, NW-20220014
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Integration version, Home Assistant version and Bluetooth adapter or proxy
+    validations:
+      required: true
+  - type: checkboxes
+    id: controls
+    attributes:
+      label: Which features worked on the lamp?
+      options:
+        - label: Automatic detection and correct model
+        - label: Power on and off, including wake from standby
+        - label: Brightness and color temperature
+        - label: RGB color stays selected when changing brightness
+        - label: Effects and adjustment without flicker
+        - label: Reconnection after idle or a power interruption
+  - type: textarea
+    id: results
+    attributes:
+      label: Observed behavior, expected behavior, settings and reproduction steps
+      description: Include model overrides, Kelvin limits and warm or cold benchmark timings if relevant.
+    validations:
+      required: true

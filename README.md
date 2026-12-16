@@ -8,7 +8,7 @@
   >
 </p>
 
-[![HACS Custom](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/hacs/integration)
+[![Home Assistant Marketplace](https://img.shields.io/badge/Home%20Assistant-Marketplace-18BCF2.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Control Neewer LED lights from Home Assistant over Bluetooth Low Energy (BLE).
@@ -16,20 +16,18 @@ Control Neewer LED lights from Home Assistant over Bluetooth Low Energy (BLE).
 This repository is a fork of
 [darinlarimore/neewer-ble-homeassistant](https://github.com/darinlarimore/neewer-ble-homeassistant).
 
-## Why This Fork?
+This fork adds model overrides, connection controls, studio presets, effects
+and Bluetooth diagnostics. The original integration and this fork both use the
+`neewer_ble` domain. Install only one at a time.
 
-The upstream project appears to be inactive, and this fork continues the work
-for current Home Assistant versions and newer Neewer lights.
-
-The goal is to keep the original integration spirit while adding reliability
-improvements, connection controls, diagnostics, model overrides, and tested
-support for additional devices.
+**Home Assistant 2026.11 and newer includes Marketplace.** You can install and
+update this integration there without installing HACS. See [Installation](#installation).
 
 ## Highlights
 
 | Area | Included |
 | --- | --- |
-| Light control | Power, brightness, CCT tuning, RGB/HS color, and FX effects on supported models |
+| Light control | Power, fades, presets, brightness, color temperature, tint, RGB/HS color and effects on supported models |
 | Bluetooth | Persistent or idle-release connection, pause switch, reconnect button, connect-time state sync |
 | Diagnostics | Connection status, failure notifications, RSSI, adaptive timing, dump and benchmark buttons |
 | Model tuning | Model override, protocol override, CCT min/max, RGB/CCT capability flags |
@@ -49,28 +47,52 @@ Unknown Neewer BLE lights may still work with model/capability overrides.
 
 ## Requirements
 
-- Home Assistant 2024.5.0 or newer
+- Home Assistant 2024.5.0 or newer for this beta (uses config entry runtime data)
 - A Bluetooth adapter on the Home Assistant host, or an ESPHome Bluetooth Proxy
 - A Neewer light with Bluetooth control enabled
 
-<details>
-<summary><strong>Installation</strong></summary>
+## Installation
 
-### HACS
+### Home Assistant 2026.11 or newer
 
-1. Open HACS.
-2. Open **Custom repositories**.
-3. Add the URL of this fork as an **Integration** repository.
-4. Install **Neewer BLE Lights Extended**.
-5. Restart Home Assistant.
+1. Open **Settings → Marketplace** and look for **Neewer BLE Lights Extended**.
+   If Marketplace migrated your previous HACS installation, open the existing
+   repository. You can skip the next step.
+2. Select **Add from link**, connect GitHub when prompted, and enter
+   `Konermann/neewer-ble-homeassistant`. Choose **Integration** if asked.
+3. Open the repository, install it, and restart Home Assistant. For a first
+   installation, add your lamp under **Settings → Devices & services**.
+4. Future updates appear under **Settings → Updates**. Restart after updating.
 
-### Manual
+If **Get HACS** stops because Marketplace replaced HACS, you can leave the
+installer stopped. Marketplace still reads this project's `hacs.json` metadata.
+See [Home Assistant Marketplace](https://www.home-assistant.io/integrations/marketplace/)
+and [migration from HACS](https://contributors.home-assistant.io/marketplace/how-it-works/).
 
-1. Copy `custom_components/neewer_ble` into your Home Assistant
-   `config/custom_components/` directory.
-2. Restart Home Assistant.
+### Testing a beta or returning to stable
 
-</details>
+Make a backup before testing. In Marketplace, open the repository menu and
+choose **Install another version**. Select `0.4.0b4` for this beta and restart.
+For ongoing beta updates, open **Settings → Devices & services → Marketplace**,
+select the Neewer repository device, enable its disabled **Pre-release** entity
+and turn on the switch. Custom repositories may take up to 48 hours to refresh.
+
+To go back, turn off **Pre-release**, select the last stable version
+(`0.3.19` when this beta was published) from the same menu and restart.
+Keep the existing Neewer configuration entry. Older versions do not provide
+beta-only controls. See [Marketplace versions](https://contributors.home-assistant.io/marketplace/guides/releases/).
+
+### Home Assistant before 2026.11
+
+In HACS, add `https://github.com/Konermann/neewer-ble-homeassistant` under
+**Custom repositories** as an **Integration**. Install **Neewer BLE Lights
+Extended** and restart Home Assistant.
+
+### Manual installation
+
+Copy only `custom_components/neewer_ble` from the chosen release into the
+Home Assistant `config/custom_components/` directory, then restart Home Assistant.
+Use one installation method at a time.
 
 <details>
 <summary><strong>Setup</strong></summary>
@@ -128,7 +150,7 @@ After setup, the light appears as a normal Home Assistant light entity.
   running, compatible waiting slider changes share one final write.
 
 A failed command raises a Home Assistant error. If a multi-command sequence
-partly succeeds, power may show as unknown. Use **Reconnect** to read it again.
+partly succeeds, power may show as unknown. Use **Refresh state** to read it again.
 Writes use BLE without a response, so a successful submission cannot confirm
 that the lamp physically changed.
 
@@ -251,6 +273,12 @@ For an MS150B or CB100C, the expected CCT range is `2700` to `6500`.
 <details>
 <summary><strong>Development</strong></summary>
 
+GitHub Actions runs the Home Assistant tests, translation and Marketplace
+metadata checks, Ruff and Hassfest on pushes and pull requests. The
+[light report form](.github/ISSUE_TEMPLATE/light_report.yml) lists the details
+to include with hardware feedback in a pull request. Omit serial numbers,
+addresses and device-specific suffixes.
+
 Model definitions live in `custom_components/neewer_ble/models.py`.
 
 Run the lightweight unit tests with:
@@ -271,6 +299,8 @@ python3.14 -m venv .venv
 These tests use Home Assistant Core 2026.12.2 and a simulated Bluetooth client.
 The client tests and Core tests are skipped when Home Assistant is absent.
 
+</details>
+
 ## Credits
 
 The integration draws on the following projects.
@@ -280,8 +310,6 @@ The integration draws on the following projects.
 - [Yurij Mikhalevich’s integration](https://github.com/yurijmikhalevich/neewer-ble-homeassistant) for GL1 profiles and ideas for Kelvin handling, state updates and discovery
 - [NeewerLite](https://github.com/keefo/NeewerLite)
 - [NeewerLite-Python](https://github.com/taburineagle/NeewerLite-Python)
-
-</details>
 
 ## License
 
